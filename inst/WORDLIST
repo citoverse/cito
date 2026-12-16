@@ -140,8 +140,10 @@ libjpeg
 libpng
 libtiff
 linearities
+logLik
 lossy
 lr
+lwr
 mae
 matmul
 maxPool
@@ -162,13 +164,16 @@ ncol
 netCDF
 newdata
 nn
+nsim
 num
 optim
 optimizers
 overfit
+overfitted
 parallelization
 parallelize
 params
+pearson
 plotly
 png
 poisson
@@ -199,6 +204,7 @@ softplus
 softshrink
 softsign
 spectrograms
+subgradient
 submodel's
 submodules
 tabulardata
@@ -211,5 +217,6 @@ torch’
 trainings
 unanchored
 unescaped
+upr
 vgg
 xAI

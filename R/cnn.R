@@ -11,8 +11,8 @@
 #' @param optimizer The optimizer to be used. Options include "sgd", "adam", "adadelta", "adagrad", "rmsprop", "rprop", and "ignite_adam". See \code{\link{config_optimizer}} for further adjustments to the optimizer. Default is "sgd".
 #' @param lr Learning rate for the optimizer. Default is 0.01.
 #' @param lr_scheduler Learning rate scheduler. See \code{\link{config_lr_scheduler}} for creating a learning rate scheduler. Default is NULL.
-#' @param alpha Alpha value for L1/L2 regularization. Default is 0.5.
-#' @param lambda Lambda value for L1/L2 regularization. Default is 0.0.
+#' @param alpha mix of the elastic-net penalty between L1 (\code{alpha = 0}) and squared L2 (\code{alpha = 1}), applied in the optimizer step, see the Regularization section of \code{\link{dnn}}. Default is 0.5.
+#' @param lambda strength of the elastic-net penalty on the trainable weights (not the biases). Default is 0.0.
 #' @param validation Proportion of the data to be used for validation. Alternatively, a vector containing the indices of the validation samples can be provided. Default is 0.0.
 #' @param batchsize Batch size for training. If NULL, batchsize is 10% of the training data. Default is NULL.
 #' @param shuffle Whether to shuffle the data before each epoch. Default is TRUE.
@@ -271,7 +271,7 @@ cnn <- function(X,
 
   out <- list()
   class(out) <- "citocnn"
-  out$version = "1.2"
+  out$version = "1.3"
   out$net <- net
   out$call <- match.call()
   out$loss <- loss_obj
@@ -363,19 +363,20 @@ predict.citocnn <- function(object,
   dl <- get_data_loader(newdata, batch_size = batchsize, shuffle = FALSE, from_folder = from_folder,
                         num_threads = nt)
 
-  pred <- NULL
+  # collected and bound once, rbind() per batch is quadratic in the number of batches (#132)
+  pred <- list()
   coro::loop(for(b in dl) {
-    if(is.null(pred)) pred <- torch::as_array(link(object$net(b[[1]]$to(device = device, non_blocking= TRUE), return_embeddings = return_embeddings))$to(device="cpu"))
-    else pred <- rbind(pred, torch::as_array(link(object$net(b[[1]]$to(device = device, non_blocking= TRUE), return_embeddings = return_embeddings))$to(device="cpu")))
+    pred[[length(pred) + 1]] <- torch::as_array(link(object$net(b[[1]]$to(device = device, non_blocking= TRUE), return_embeddings = return_embeddings))$to(device="cpu"))
   })
+  pred <- do.call(rbind, pred)
 
   if(!is.null(sample_names)) rownames(pred) <- sample_names
 
   if(!return_embeddings) {
     if(!is.null(object$loss$responses)) {
       colnames(pred) <- object$loss$responses
-      if(type == "class") pred <- factor(apply(pred, 1, function(x) object$loss$responses[which.max(x)]), levels = object$loss$responses)
     }
+    if(type == "class") pred <- class_prediction(object$loss, pred)
   }
 
   return(pred)

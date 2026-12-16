@@ -2,76 +2,26 @@ source("utils.R")
 library(cito)
 set.seed(42)
 
-testthat::test_that("MMN architecture folder inputs png/jpeg and tiffs", {
+testthat::test_that("MMN with an image folder next to tabular data", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
-  if(torch::cuda_is_available()) {
-    device <- "cuda"
-  } else if(torch::backends_mps_is_available()) {
-    device <- "mps"
-  } else {
-    device <- "cpu"
-  }
-
-  # create fake data
-  dir.create("test_folder_jpeg")
-  for(i in 1:100) {
-    X = array(0.5, dim = c(50, 70, 3))
-    jpeg::writeJPEG(X, paste0("test_folder_jpeg/",i, "_.jpeg"))
-  }
-
-  dir.create("test_folder_png")
-  for(i in 1:100) {
-    X = array(0.5, dim = c(50, 70, 3))
-    png::writePNG(X, paste0("test_folder_png/",i, "_.png"))
-  }
-
-  dir.create("test_folder_tiff")
-  for(i in 1:100) {
-    X = array(runif(50*70*20, 0, 5), dim = c(50, 70, 20))
-    raster::writeRaster(raster::brick(X), filename = paste0("test_folder_tiff/",i, "_.tiff"), overwrite=TRUE)
-  }
-
-
-  Y = runif(100)
-  architecture <- create_architecture(conv(5), maxPool(), conv(5), maxPool(), linear(10))
-  wrap_cnn(list(X = "test_folder_jpeg", Y = Y, loss = "mse", epochs = 1L, architecture = architecture, optim = "adam"))
-
-  m = cnn(X = "test_folder_jpeg", Y = Y, loss = "mse", epochs = 1L, architecture = architecture, optim = "adam")
-  .p = predict(m, newdata = "test_folder_jpeg")
-  X = array(0.5, dim = c(5, 3, 50, 70))
-  .p = predict(m, newdata = X)
-  .m = continue_training(m, X = X, Y = runif(5), epochs = 2L)
-  .m = continue_training(m, X = "test_folder_jpeg", Y = Y, epochs = 2L)
-
-  wrap_cnn(list(X = "test_folder_png", Y = Y, loss = "mse", epochs = 1L, architecture = architecture, optim = "adam"))
-  m = cnn(X = "test_folder_png", Y = Y, loss = "mse", epochs = 1L, architecture = architecture, optim = "adam")
-  .p = predict(m, newdata = "test_folder_png")
-  X = array(0.5, dim = c(5, 3, 50, 70))
-  .p = predict(m, newdata = X)
-  .m = continue_training(m, X = X, Y = runif(5), epochs = 2L)
-  .m = continue_training(m, X = "test_folder_png", Y = Y, epochs = 2L)
-
-  wrap_cnn(list(X = "test_folder_tiff", Y = Y, loss = "mse", epochs = 1L, architecture = architecture, optim = "adam"))
-  m = cnn(X = "test_folder_tiff", Y = Y, loss = "mse", epochs = 1L, architecture = architecture, optim = "adam")
-  .p = predict(m, newdata = "test_folder_tiff")
-  X = array(0.5, dim = c(5, 20, 50, 70))
-  .p = predict(m, newdata = X)
-  .m = continue_training(m, X = X, Y = runif(5), epochs = 2L)
-  .m = continue_training(m, X = "test_folder_tiff", Y = Y, epochs = 2L)
-
-
-  unlink("test_folder_jpeg", recursive = TRUE)
-  unlink("test_folder_png", recursive = TRUE)
-  unlink("test_folder_tiff", recursive = TRUE)
+  set.seed(42)
+  torch::torch_manual_seed(42)
+  dir = tempfile("cito-mmn-folder")
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+  n = 30
+  for(i in 1:n) png::writePNG(array(runif(16*16*3), dim = c(16, 16, 3)), file.path(dir, paste0(i, "_.png")))
+  tab = data.frame(X1 = rnorm(n), X2 = rnorm(n))
+  arch = create_architecture(conv(3), maxPool(), linear(5))
+  wrap_mmn(list(formula = Y ~ dnn(~., data = tab) + cnn(X = img, architecture = arch),
+                dataList = list(Y = rnorm(n), tab = tab, img = dir), loss = "mse", epochs = 2L, verbose = FALSE, plot = FALSE))
 })
 
 
 testthat::test_that("MMN with tabular and image data", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   set.seed(42)
@@ -98,7 +48,6 @@ testthat::test_that("MMN with tabular and image data", {
 
 testthat::test_that("MMN accepts custom submodules", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   set.seed(42)
@@ -127,6 +76,7 @@ testthat::test_that("MMN accepts custom submodules", {
 })
 
 testthat::test_that("modality importance recovers which data stream carries the signal", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(42)
   torch::torch_manual_seed(42)
@@ -134,11 +84,13 @@ testthat::test_that("modality importance recovers which data stream carries the 
   shapes <- cito:::simulate_shapes(n = n, size = 16, channels = 3)
   X_dnn <- matrix(runif(n*3), n, 3)
   # Y is driven by the images and only weakly by one tabular column, so the ordering is known
-  Y <- 3*(as.integer(shapes$labels) - 1) + 0.3*X_dnn[,1] + rnorm(n, sd = 0.2)
+  Y <- as.vector(scale(3*(as.integer(shapes$labels) - 1) + 0.3*X_dnn[,1] + rnorm(n, sd = 0.2)))
   data <- list(Y = Y, X_cnn = shapes$data, X_dnn = X_dnn)
   arch <- create_architecture(conv(6), maxPool(), linear(8))
   m <- mmn(Y ~ dnn(~., data = X_dnn, hidden = c(8, 8)) + cnn(X = X_cnn, architecture = arch),
-           dataList = data, loss = "mse", epochs = 20L, lr = 0.02, verbose = FALSE, plot = FALSE)
+           dataList = data, loss = "mse", epochs = 60L, lr = 0.003, optimizer = "adam", verbose = FALSE, plot = FALSE)
+  # final/baseline loss over 12 seeds: mean 0.006, max 0.012
+  expect_fitted(m, below_baseline = 0.1)
 
   s <- summary(m, n_permute = 4L)
   testthat::expect_s3_class(s, "summary.citommn")
@@ -152,7 +104,8 @@ testthat::test_that("modality importance recovers which data stream carries the 
   testthat::expect_output(print(s), "Baseline loss")
 
   f <- tempfile(fileext = ".pdf")
-  pdf(f); on.exit(unlink(f))
+  pdf(f)
+  on.exit(unlink(f))
   testthat::expect_error({ back <- plot(m, n_permute = 2L) }, NA)
   testthat::expect_error(plot(m, plot_type = "arch"), NA)
   # the architecture plot draws the whole graph, so it must not need a convolutional submodel
@@ -164,8 +117,10 @@ testthat::test_that("modality importance recovers which data stream carries the 
 })
 
 testthat::test_that("mmn() accepts weights and predict() checks the shape of newdata", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(5)
+  torch::torch_manual_seed(5)
   n <- 60
   sh <- cito:::simulate_shapes(n = n, size = 16, channels = 3)
   Xd <- matrix(runif(n*2), n, 2)

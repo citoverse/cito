@@ -32,11 +32,11 @@ custom_mlp_embed = torch::nn_module(
 
 testthat::test_that("DNN custom module", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   # generator
   testthat::expect_error({m = dnn(Y ~ X1+X2+X3, data = data, custom = custom_mlp, epochs = 2L, plot = FALSE, verbose = FALSE)}, NA)
+  expect_fitted(m)
   testthat::expect_error({.n = predict(m)}, NA)
   testthat::expect_error({.n = predict(m, newdata = data, type = "response")}, NA)
   testthat::expect_error({.n = coef(m)}, NA)
@@ -63,31 +63,29 @@ testthat::test_that("DNN custom module", {
 
 testthat::test_that("DNN custom module save and reload", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   m = dnn(Y ~ X1+X2+X3, data = data, custom = custom_mlp, epochs = 2L, plot = FALSE, verbose = FALSE)
   p_before = predict(m)
-  saveRDS(m, "test_custom_model.RDS")
-  m = readRDS("test_custom_model.RDS")
+  f = tempfile(fileext = ".RDS")
+  on.exit(unlink(f))
+  saveRDS(m, f)
+  m = readRDS(f)
   testthat::expect_error({p_after = predict(m)}, NA)
   testthat::expect_true(all(abs(p_before - p_after) < 1e-6))
   testthat::expect_error({.n = continue_training(m, epochs = 2L)}, NA)
-  file.remove("test_custom_model.RDS")
 
   # instantiated module (torch_serialize path)
   m = dnn(Y ~ X1+X2+X3, data = data, custom = custom_mlp(input = 3L, output = 1L), epochs = 2L, plot = FALSE, verbose = FALSE)
   p_before = predict(m)
-  saveRDS(m, "test_custom_model.RDS")
-  m = readRDS("test_custom_model.RDS")
+  saveRDS(m, f)
+  m = readRDS(f)
   testthat::expect_error({p_after = predict(m)}, NA)
   testthat::expect_true(all(abs(p_before - p_after) < 1e-6))
-  file.remove("test_custom_model.RDS")
 })
 
 testthat::test_that("DNN custom module with embeddings", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   testthat::expect_error({m = dnn(Y ~ X1+X2+X3+e(Cat), data = data, custom = custom_mlp_embed, epochs = 2L, plot = FALSE, verbose = FALSE)}, NA)
@@ -97,24 +95,23 @@ testthat::test_that("DNN custom module with embeddings", {
   testthat::expect_error({m = continue_training(m, epochs = 2L)}, NA)
 
   # unsupported e() features must fail
-  testthat::expect_error({m = dnn(Y ~ X1+X2+X3+e(Cat, lambda = 0.1), data = data, custom = custom_mlp_embed, epochs = 2L, plot = FALSE, verbose = FALSE)})
-  testthat::expect_error({m = dnn(Y ~ X1+X2+X3+e(Cat, train = FALSE), data = data, custom = custom_mlp_embed, epochs = 2L, plot = FALSE, verbose = FALSE)})
+  testthat::expect_error({m = dnn(Y ~ X1+X2+X3+e(Cat, lambda = 0.1), data = data, custom = custom_mlp_embed, epochs = 2L, plot = FALSE, verbose = FALSE)}, "not supported in combination with custom modules")
+  testthat::expect_error({m = dnn(Y ~ X1+X2+X3+e(Cat, train = FALSE), data = data, custom = custom_mlp_embed, epochs = 2L, plot = FALSE, verbose = FALSE)}, "not supported in combination with custom modules")
 })
 
 testthat::test_that("DNN custom module errors", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   # wrong output dimension
-  testthat::expect_error({m = dnn(Y ~ X1+X2+X3, data = data, custom = list(module = custom_mlp, args = list(output = 5L)), epochs = 2L, plot = FALSE, verbose = FALSE)})
+  testthat::expect_error({m = dnn(Y ~ X1+X2+X3, data = data, custom = list(module = custom_mlp, args = list(output = 5L)), epochs = 2L, plot = FALSE, verbose = FALSE)}, "returns output of shape")
 
   # tuning of architecture hyperparameters
-  testthat::expect_error({m = dnn(Y ~ X1+X2+X3, data = data, custom = custom_mlp, hidden = tune(), epochs = 2L, plot = FALSE, verbose = FALSE)})
+  testthat::expect_error({m = dnn(Y ~ X1+X2+X3, data = data, custom = custom_mlp, hidden = tune(), epochs = 2L, plot = FALSE, verbose = FALSE)}, "cannot be tuned when a custom module")
 
   # return_embeddings not supported without a return_embeddings argument in forward
   m = dnn(Y ~ X1+X2+X3, data = data, custom = custom_mlp, epochs = 2L, plot = FALSE, verbose = FALSE)
-  testthat::expect_error({.n = predict(m, return_embeddings = TRUE)})
+  testthat::expect_error({.n = predict(m, return_embeddings = TRUE)}, "return_embeddings is not supported")
 
   # softmax in forward must raise a warning, the cross-entropy loss expects logits
   softmax_mlp = torch::nn_module(
@@ -125,7 +122,7 @@ testthat::test_that("DNN custom module errors", {
       return(torch::nnf_softmax(self$fc1(x), 2L))
     }
   )
-  testthat::expect_warning({m = dnn(Species ~ ., data = datasets::iris, loss = "cross-entropy", custom = softmax_mlp, epochs = 2L, plot = FALSE, verbose = FALSE)})
+  testthat::expect_warning({m = dnn(Species ~ ., data = iris_s, loss = "cross-entropy", custom = softmax_mlp, epochs = 2L, plot = FALSE, verbose = FALSE)}, "looks like probabilities")
 
   # without the softmax no warning and proper convergence
   logit_mlp = torch::nn_module(
@@ -136,15 +133,19 @@ testthat::test_that("DNN custom module errors", {
       return(self$fc1(x))
     }
   )
-  testthat::expect_warning({m = dnn(Species ~ ., data = datasets::iris, loss = "cross-entropy", custom = logit_mlp, epochs = 2L, plot = FALSE, verbose = FALSE)}, NA)
+  set.seed(1)
+  torch::torch_manual_seed(1)
+  testthat::expect_warning({m = dnn(Species ~ ., data = iris_s, loss = "cross-entropy", custom = logit_mlp, epochs = 20L, plot = FALSE, verbose = FALSE)}, NA)
+  # final/baseline loss, mean + 5 SD over 30 seeds: 0.67
+  expect_fitted(m, below_baseline = 0.7)
 })
 
 testthat::test_that("DNN custom module bootstrap", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   testthat::expect_error({m = dnn(Y ~ X1+X2+X3, data = data, custom = custom_mlp, epochs = 2L, bootstrap = 2L, plot = FALSE, verbose = FALSE)}, NA)
+  expect_fitted(m)
   # the bootstrap models must use the custom module, not the default MLP
   testthat::expect_true(!is.null(m$models[[1]]$model_properties$custom))
   testthat::expect_error({.n = predict(m)}, NA)
@@ -152,7 +153,6 @@ testthat::test_that("DNN custom module bootstrap", {
 
 testthat::test_that("CNN custom module", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   custom_cnn = torch::nn_module(
@@ -172,6 +172,7 @@ testthat::test_that("CNN custom module", {
   YC = runif(100)
 
   testthat::expect_error({m = cnn(X = XC, Y = YC, custom = custom_cnn, loss = "mse", epochs = 2L, plot = FALSE, verbose = FALSE)}, NA)
+  expect_fitted(m)
   testthat::expect_error({.n = predict(m)}, NA)
   testthat::expect_error({.n = predict(m, newdata = XC)}, NA)
   testthat::expect_error({.n = coef(m)}, NA)
@@ -180,19 +181,19 @@ testthat::test_that("CNN custom module", {
 
   # save and reload
   p_before = predict(m)
-  saveRDS(m, "test_custom_cnn.RDS")
-  m = readRDS("test_custom_cnn.RDS")
+  f = tempfile(fileext = ".RDS")
+  on.exit(unlink(f))
+  saveRDS(m, f)
+  m = readRDS(f)
   testthat::expect_error({p_after = predict(m)}, NA)
   testthat::expect_true(all(abs(p_before - p_after) < 1e-6))
-  file.remove("test_custom_cnn.RDS")
 
   # architecture and custom are mutually exclusive
-  testthat::expect_error({m = cnn(X = XC, Y = YC, architecture = create_architecture(conv(), linear()), custom = custom_cnn, loss = "mse", epochs = 2L, plot = FALSE, verbose = FALSE)})
+  testthat::expect_error({m = cnn(X = XC, Y = YC, architecture = create_architecture(conv(), linear()), custom = custom_cnn, loss = "mse", epochs = 2L, plot = FALSE, verbose = FALSE)}, "either architecture or custom")
 })
 
 testthat::test_that("MMN with custom submodule", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   custom_sub = torch::nn_module(
@@ -212,7 +213,7 @@ testthat::test_that("MMN with custom submodule", {
   architecture = create_architecture(conv(3L), maxPool(), linear(5L))
 
   # output_dim is required for custom submodules
-  testthat::expect_error({m = mmn(Y ~ dnn(~ X1+X2+X3, data = df, custom = custom_sub) + cnn(X = A, architecture = architecture), dataList = dataList, loss = "mse", epochs = 2L, plot = FALSE, verbose = FALSE)})
+  testthat::expect_error({m = mmn(Y ~ dnn(~ X1+X2+X3, data = df, custom = custom_sub) + cnn(X = A, architecture = architecture), dataList = dataList, loss = "mse", epochs = 2L, plot = FALSE, verbose = FALSE)}, "must specify output_dim")
 
   testthat::expect_error({m = mmn(Y ~ dnn(~ X1+X2+X3, data = df, custom = list(module = custom_sub, output_dim = 10L)) + cnn(X = A, architecture = architecture), dataList = dataList, loss = "mse", epochs = 2L, plot = FALSE, verbose = FALSE)}, NA)
   testthat::expect_error({.n = predict(m)}, NA)

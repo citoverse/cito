@@ -13,8 +13,8 @@
 #' @param optimizer The optimizer to be used. Options include "sgd", "adam", "adadelta", "adagrad", "rmsprop", "rprop", and "ignite_adam". See \code{\link{config_optimizer}} for further adjustments to the optimizer. Default is "sgd".
 #' @param lr Learning rate for the optimizer. Default is 0.01.
 #' @param lr_scheduler Learning rate scheduler. See \code{\link{config_lr_scheduler}} for creating a learning rate scheduler. Default is NULL.
-#' @param alpha Alpha value for L1/L2 regularization. Default is 0.5.
-#' @param lambda Lambda value for L1/L2 regularization. Default is 0.0.
+#' @param alpha mix of the elastic-net penalty between L1 (\code{alpha = 0}) and squared L2 (\code{alpha = 1}), applied in the optimizer step, see the Regularization section of \code{\link{dnn}}. Default is 0.5.
+#' @param lambda strength of the elastic-net penalty on the trainable weights (not the biases). Default is 0.0.
 #' @param validation Proportion of the data to be used for validation. Alternatively, a vector containing the indices of the validation samples can be provided. Default is 0.0.
 #' @param batchsize Batch size for training. If NULL, batchsize is 10% of the training data. Default is NULL.
 #' @param shuffle Whether to shuffle the data before each epoch. Default is TRUE.
@@ -27,6 +27,7 @@
 #' @param device Device to be used for training. Options are "cpu", "cuda", and "mps". Default is "cpu".
 #' @param plot Whether to plot the training progress. Default is TRUE.
 #' @param verbose Whether to print detailed training progress. Default is TRUE.
+#' @param num_threads (integer) Number of threads the compiled image decoder uses per batch for folder inputs, and the number of reader threads for raster inputs from \code{\link{raster_patches}}. Default is 4.
 #'
 #' @return An S3 object of class \code{"citommn"} is returned. It is a list containing everything there is to know about the model and its training process.
 #' The list consists of the following attributes:
@@ -105,7 +106,8 @@ mmn <- function(formula,
                 baseloss = NULL,
                 device = c("cpu", "cuda", "mps"),
                 plot = TRUE,
-                verbose = TRUE) {
+                verbose = TRUE,
+                num_threads = 4L) {
 
   # symbols in the formula that are not in dataList (e.g. the architecture object) are
   # resolved where the formula was written, parent.frame() would be wrong whenever mmn()
@@ -128,6 +130,7 @@ mmn <- function(formula,
   checkmate::qassert(device, "S+[3,)")
   checkmate::qassert(plot, "B1")
   checkmate::qassert(verbose, "B1")
+  checkmate::qassert(num_threads, "X1[1,)")
 
   device <- match.arg(device)
 
@@ -190,7 +193,7 @@ mmn <- function(formula,
 
   weights_torch <- if(is.null(weights)) NULL else torch::torch_tensor(weights)
   dls <- build_loaders(X, Y, weights = weights_torch, valid = valid, batch_size = batchsize, shuffle = shuffle,
-                       from_folder = from_folder, data_augmentation = data_augmentation)
+                       from_folder = from_folder, data_augmentation = data_augmentation, num_threads = num_threads)
   train_dl <- dls$train_dl
   valid_dl <- dls$valid_dl
 
@@ -221,12 +224,13 @@ mmn <- function(formula,
                               device = device_old,
                               plot = plot,
                               verbose = verbose,
+                              num_threads = num_threads,
                               has_weights = !is.null(weights))
 
   out <- list()
   class(out) <- "citommn"
   out$net <- net
-  out$version = "1.2"
+  out$version = "1.3"
   out$call <- match.call()
   out$call$formula <- formula
   out$loss <- loss_obj
@@ -322,12 +326,13 @@ predict.citommn <- function(object,
   dl <- do.call(get_data_loader, append(newdata, list(batch_size = batchsize, shuffle = FALSE,
                                                       from_folder = from_folder, num_threads = nt)))
 
-  pred <- NULL
+  # collected and bound once, rbind() per batch is quadratic in the number of batches (#132)
+  pred <- list()
   coro::loop(for(b in dl) {
     b <- lapply(b, function(x) x$to(device=device, non_blocking= TRUE))
-    if(is.null(pred)) pred <- torch::as_array(link(object$net(b, return_embeddings = return_embeddings))$to(device="cpu"))
-    else pred <- rbind(pred, torch::as_array(link(object$net(b, return_embeddings = return_embeddings))$to(device="cpu")))
+    pred[[length(pred) + 1]] <- torch::as_array(link(object$net(b, return_embeddings = return_embeddings))$to(device="cpu"))
   })
+  pred <- do.call(rbind, pred)
 
   if(!is.null(sample_names) && length(sample_names) == nrow(pred)) rownames(pred) <- sample_names
 
@@ -335,8 +340,8 @@ predict.citommn <- function(object,
 
     if(!is.null(object$loss$responses)) {
       colnames(pred) <- object$loss$responses
-      if(type == "class") pred <- factor(apply(pred, 1, function(x) object$loss$responses[which.max(x)]), levels = object$loss$responses)
     }
+    if(type == "class") pred <- class_prediction(object$loss, pred)
   }
 
   return(pred)

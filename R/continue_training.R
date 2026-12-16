@@ -15,7 +15,7 @@
 #' @param device can be used to overwrite device used in previous training
 #' @param changed_params list of arguments to change compared to original training setup, see \code{\link{dnn}} which parameter can be changed
 #' @param parallel train bootstrapped model in parallel
-#' @param init_optimizer re-initialize optimizer or not
+#' @param init_optimizer if FALSE (default), the optimizer and learning rate scheduler continue from their state at the end of the previous training (learning rate, momentum, Adam moments). TRUE starts with a fresh optimizer and scheduler, as in cito <= 1.2. A fresh optimizer is also used, with a message, when \code{changed_params} changes \code{lr}, \code{optimizer} or \code{lr_scheduler}, when the previous training did not converge, or when the model stores no optimizer state
 #' @return a model of class citodnn, citodnnBootstrap, citocnn or citommn created by \code{\link{dnn}}, \code{\link{cnn}} or \code{\link{mmn}}
 #'
 #' @example /inst/examples/continue_training-example.R
@@ -32,7 +32,7 @@ continue_training.citodnn <- function(model,
                               data = NULL,
                               device = NULL,
                               changed_params = NULL,
-                              init_optimizer = TRUE,
+                              init_optimizer = FALSE,
                               X = NULL,
                               Y = NULL,
                               weights = NULL,
@@ -43,7 +43,7 @@ continue_training.citodnn <- function(model,
   device <- check_device(device)
 
   model$use_model_epoch <- "last"
-  model <- check_model(model)
+  model <- own_modules(check_model(model))
 
   if(!is.null(changed_params)) {
     for(name in names(changed_params)) {
@@ -112,7 +112,7 @@ continue_training.citodnn <- function(model,
   train_dl <- dls$train_dl
   valid_dl <- dls$valid_dl
 
-  model <- train_model(model = model,epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl, plot_new = TRUE, init_optimizer = init_optimizer)
+  model <- train_model(model = model,epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl, plot_new = TRUE, init_optimizer = init_optimizer, resume = !new_validation_split)
 
   # predict(), summary() and the xAI functions all read model$data, so it has to describe
   # the data the model was last trained on. xlvls is kept, the contrasts of the original
@@ -145,16 +145,17 @@ continue_training.citodnnBootstrap <- function(model,
                                       device = NULL,
                                       changed_params = NULL,
                                       parallel = FALSE,
-                                      init_optimizer = TRUE,
+                                      init_optimizer = FALSE,
                                       X = NULL,
                                       Y = NULL,
                                       ...) {
 
+  model$models = lapply(model$models, replicate_data)
   if(parallel == FALSE) {
     pb = progress::progress_bar$new(total = length(model$models), format = "[:bar] :percent :eta", width = round(getOption("width")/2))
 
     for(b in 1:length(model$models)) {
-      model$models[[b]] = continue_training(model$models[[b]], epochs = epochs, data = data, device = device, changed_params = changed_params, init_optimizer = init_optimizer, X = X, Y = Y)
+      model$models[[b]] = muffle_na_loss(continue_training(model$models[[b]], epochs = epochs, data = data, device = device, changed_params = changed_params, init_optimizer = init_optimizer, X = X, Y = Y))
       pb$tick()
     }
   } else {
@@ -178,7 +179,15 @@ continue_training.citodnnBootstrap <- function(model,
   }
 
   # all replicates were continued on the same new data, the ensemble has to report it too
-  if(!is.null(data) | !is.null(X)) model$data[names(model$models[[1]]$data)] = model$models[[1]]$data
+  if(!is.null(data) | !is.null(X)) {
+    new = model$models[[1]]$data
+    new = new[setdiff(names(new), c("indices", "original"))]
+    model$data[names(new)] = new
+    model$models = lapply(model$models, slim_replicate, indices = seq_len(nrow(model$data$X)), source = data_source(model$data))
+  } else {
+    model$models = lapply(model$models, function(m) if(is.null(m$data$source)) m else slim_replicate(m, m$data$indices, m$data$source))
+  }
+  model$successfull = bootstrap_status(model$models)
 
   return(model)
 }
@@ -192,7 +201,7 @@ continue_training.citocnn <- function(model,
                                       weights = NULL,
                                       device = NULL,
                                       changed_params = NULL,
-                                      init_optimizer = TRUE,
+                                      init_optimizer = FALSE,
                                       ...) {
 
   checkmate::assert(checkmate::checkArray(X, mode = "numeric", min.d = 3, max.d = 5, any.missing = FALSE), checkmate::check_character(X), checkmate::check_class(X, "citoraster"), checkmate::checkNull(X))
@@ -202,7 +211,7 @@ continue_training.citocnn <- function(model,
   device <- check_device(device)
 
   model$use_model_epoch <- "last"
-  model <- check_model(model)
+  model <- own_modules(check_model(model))
 
   if(!is.null(changed_params)) {
     for(name in names(changed_params)) {
@@ -280,7 +289,7 @@ continue_training.citocnn <- function(model,
   train_dl <- dls$train_dl
   valid_dl <- dls$valid_dl
 
-  model <- train_model(model = model, epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl, plot_new = TRUE, init_optimizer = init_optimizer)
+  model <- train_model(model = model, epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl, plot_new = TRUE, init_optimizer = init_optimizer, resume = !new_validation_split)
 
   model$data$X = X_r
   model$data$Y = Y_r
@@ -297,7 +306,7 @@ continue_training.citommn <- function(model,
                                       dataList = NULL,
                                       device = NULL,
                                       changed_params = NULL,
-                                      init_optimizer = TRUE,
+                                      init_optimizer = FALSE,
                                       weights = NULL,
                                       ...) {
 
@@ -309,7 +318,7 @@ continue_training.citommn <- function(model,
   device <- check_device(device)
 
   model$use_model_epoch <- "last"
-  model <- check_model(model)
+  model <- own_modules(check_model(model))
 
   if(!is.null(changed_params)) {
     for(name in names(changed_params)) {
@@ -369,7 +378,7 @@ continue_training.citommn <- function(model,
   train_dl <- dls$train_dl
   valid_dl <- dls$valid_dl
 
-  model <- train_model(model = model, epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl, plot_new = TRUE, init_optimizer = init_optimizer)
+  model <- train_model(model = model, epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl, plot_new = TRUE, init_optimizer = init_optimizer, resume = !new_validation_split)
 
   model$data$dataList = dataList
   model$data$weights = weights

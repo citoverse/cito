@@ -35,7 +35,7 @@
 
 \item{type}{scale on which the average conditional effects are calculated ("response" or "link")}
 
-\item{...}{additional arguments (currently not used)}
+\item{...}{for bootstrapped models, \code{out_of_bag = TRUE} together with \code{importance = "permutation"}, see Details}
 
 \item{adjust_se}{if TRUE, the standard errors of the importance are multiplied by 1/sqrt(3)}
 }
@@ -57,4 +57,6 @@ The standard deviation of the ACE quantifies the non-linearity of a feature effe
 For the permutation importance, the loss of the model is evaluated on the original and on the permuted feature (\eqn{e_{perm}} and \eqn{e_{orig}}), and the importance of feature j is reported as the relative increase \eqn{FI_j = e_{perm}/e_{orig} - 1}.
 
 The "ale" and "ce" importances are derived from the conditional effects and are therefore only defined for numerical features; categorical features are left out of the importance table (a message says which). Use \code{importance = "permutation"} to include them. For bootstrapped models, only "ce" and "permutation" are available.
+
+All importances are computed on the training data. The "ale" and "ce" importances are functionals of the fitted function at the training data, so they include what the network has overfitted, and a predictor without effect can receive a clearly non-zero importance. For bootstrapped models, \code{summary(object, importance = "permutation", out_of_bag = TRUE)} evaluates every replicate on the rows that are not in its bootstrap sample (not available for "ce" and for models fitted with weights). Its type I error rate has not been established yet, so it is not the default.
 }
