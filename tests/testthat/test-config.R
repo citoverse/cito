@@ -6,7 +6,6 @@ df <- data.frame(Y = rnorm(60), X1 = rnorm(60), X2 = rnorm(60))
 
 testthat::test_that("all optimizers can be configured and used", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   for(opt in c("sgd", "adam", "adadelta", "adagrad", "rmsprop", "rprop", "ignite_adam")) {
@@ -30,7 +29,6 @@ testthat::test_that("all optimizers can be configured and used", {
 
 testthat::test_that("all learning rate schedulers can be configured and used", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   schedulers <- list(config_lr_scheduler("step", step_size = 2, verbose = FALSE),
@@ -55,26 +53,28 @@ testthat::test_that("all learning rate schedulers can be configured and used", {
 
 testthat::test_that("classic (non-analytical) ALE", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
-  m <- dnn(Sepal.Length ~ Petal.Length + Petal.Width, data = datasets::iris, epochs = 3L, verbose = FALSE, plot = FALSE)
+  m <- dnn(Sepal.Length ~ Petal.Length + Petal.Width, data = iris_s, epochs = 3L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
 
   for(t in c("quantile", "equidistant")) {
     testthat::expect_error({.n <- ALE(m, variable = "Petal.Length", analytical = FALSE, ALE_type = t,
                                       K = 5, plot = FALSE)}, NA, info = t)
   }
   testthat::expect_error({.n <- ALE(m, variable = "Petal.Length", analytical = FALSE,
-                                    data = datasets::iris[1:60,], K = 5, plot = FALSE)}, NA)
+                                    data = iris_s[1:60,], K = 5, plot = FALSE)}, NA)
 
   # multi-output
-  m <- dnn(cbind(Sepal.Length, Sepal.Width) ~ Petal.Length + Petal.Width, data = datasets::iris,
+  m <- dnn(cbind(Sepal.Length, Sepal.Width) ~ Petal.Length + Petal.Width, data = iris_s,
            epochs = 3L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
   testthat::expect_error({.n <- ALE(m, variable = "Petal.Length", analytical = FALSE, K = 5, plot = FALSE)}, NA)
   testthat::expect_error({.n <- ALE(m, variable = "Petal.Length", plot = FALSE)}, NA)
 
   # bootstrapped, both paths
-  m <- dnn(Sepal.Length ~ Petal.Length, data = datasets::iris, epochs = 2L, bootstrap = 2L, verbose = FALSE, plot = FALSE)
+  m <- dnn(Sepal.Length ~ Petal.Length, data = iris_s, epochs = 2L, bootstrap = 2L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
   testthat::expect_error({.n <- ALE(m, variable = "Petal.Length", analytical = FALSE, K = 5, plot = FALSE)}, NA)
   testthat::expect_error({.n <- ALE(m, variable = "Petal.Length", plot = FALSE)}, NA)
 })
@@ -82,7 +82,6 @@ testthat::test_that("classic (non-analytical) ALE", {
 
 testthat::test_that("architecture plot", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
   testthat::skip_if_not_installed("igraph")
   testthat::skip_if_not_installed("ggraph")
@@ -106,7 +105,7 @@ testthat::test_that("architecture plot", {
 
 testthat::test_that("all hyperparameters can be tuned", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
   # each tune() argument has its own sampler
@@ -131,7 +130,6 @@ testthat::test_that("all hyperparameters can be tuned", {
 
 testthat::test_that("continue_training with a validation index vector", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   m <- dnn(Y ~ X1 + X2, data = df, validation = 1:15, epochs = 2L, verbose = FALSE, plot = FALSE)
@@ -139,11 +137,11 @@ testthat::test_that("continue_training with a validation index vector", {
 
   # new data without new validation indices warns and reuses the old ones
   df2 <- df[1:40, ]
-  testthat::expect_warning({.n <- continue_training(m, data = df2, epochs = 2L, verbose = FALSE, plot = FALSE)})
+  testthat::expect_warning({.n <- continue_training(m, data = df2, epochs = 2L, verbose = FALSE, plot = FALSE)}, "did not provide new validation indices")
 
-  # validation indices beyond the new sample size are an error
-  testthat::expect_error(continue_training(m, data = df[1:10, ], epochs = 2L, verbose = FALSE, plot = FALSE),
-                         "Validation indices")
+  # validation indices beyond the new sample size are an error, after the same warning
+  testthat::expect_warning(testthat::expect_error(continue_training(m, data = df[1:10, ], epochs = 2L, verbose = FALSE, plot = FALSE),
+                                                  "Validation indices"), "did not provide new validation indices")
 
   # proportional validation split is redrawn on new data
   m <- dnn(Y ~ X1 + X2, data = df, validation = 0.2, epochs = 2L, verbose = FALSE, plot = FALSE)
@@ -154,7 +152,6 @@ testthat::test_that("continue_training with a validation index vector", {
 
 testthat::test_that("conditional effects for models without continuous features", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   df2 <- data.frame(Y = rnorm(60), Cat = as.factor(rep(letters[1:3], length.out = 60)))
@@ -173,11 +170,11 @@ testthat::test_that("conditional effects for models without continuous features"
 
 testthat::test_that("ALE trimming", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
-  m <- dnn(Sepal.Length ~ Petal.Length + Petal.Width, data = datasets::iris,
+  m <- dnn(Sepal.Length ~ Petal.Length + Petal.Width, data = iris_s,
            epochs = 3L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
 
   full <- ALE(m, variable = "Petal.Length", plot = FALSE)
   trimmed <- ALE(m, variable = "Petal.Length", trim = 0.1, plot = FALSE)

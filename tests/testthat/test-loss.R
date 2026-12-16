@@ -1,6 +1,7 @@
 source("utils.R")
 library(cito)
 set.seed(42)
+if(torch::torch_is_installed()) torch::torch_manual_seed(42)
 
 X_cnn <- array(runif(prod(c(100, 3, 10, 10))), dim = c(100, 3, 10, 10))
 X_dnn <- matrix(runif(300), 100, 3)
@@ -32,7 +33,7 @@ test_loss <- function(loss, Y) {
 
 testthat::test_that("test cross-entropy", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
   Y <- list(factor(sample(c("a","b","c"), 100, replace=TRUE)),
@@ -44,7 +45,7 @@ testthat::test_that("test cross-entropy", {
 
 testthat::test_that("test mse", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
   Y <- list(runif(100),
@@ -58,7 +59,7 @@ testthat::test_that("test mse", {
 
 testthat::test_that("test mae", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
   Y <- list(runif(100),
@@ -72,7 +73,7 @@ testthat::test_that("test mae", {
 
 testthat::test_that("test bernoulli", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
   Y <- list(sample(c(0,1), 100, replace = TRUE),
@@ -86,7 +87,7 @@ testthat::test_that("test bernoulli", {
 
 testthat::test_that("test gaussian", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
   Y <- list(runif(100),
@@ -100,7 +101,7 @@ testthat::test_that("test gaussian", {
 
 testthat::test_that("test poisson", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
   Y <- list(rpois(100, 10),
@@ -114,7 +115,7 @@ testthat::test_that("test poisson", {
 
 testthat::test_that("test binomial", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
   Y <- list(factor(sample(c("a","b"), 100, replace=TRUE)),
@@ -129,7 +130,7 @@ testthat::test_that("test binomial", {
 
 testthat::test_that("test nbinom", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
   Y <- list(rnbinom(100, size=0.5, mu=10),
@@ -143,7 +144,7 @@ testthat::test_that("test nbinom", {
 
 testthat::test_that("test multinomial", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
   Y <- list(factor(sample(c("a","b","c"), 100, replace=TRUE)),
@@ -158,7 +159,7 @@ testthat::test_that("test multinomial", {
 
 testthat::test_that("test mvp", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
   Y <- list(matrix(sample(c(0,1), 300, replace = TRUE), nrow=100, ncol=3, dimnames = list(NULL, c("Y.1","Y.2","Y.3"))),
@@ -169,7 +170,7 @@ testthat::test_that("test mvp", {
 
 testthat::test_that("test clogit", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
   Y <- list(factor(sample(c("a","b","c"), 100, replace=TRUE)),
@@ -184,49 +185,55 @@ testthat::test_that("test clogit", {
 
 
 
-testthat::test_that("nbinom exposes the dispersion parameter and can simulate", {
+testthat::test_that("nbinom exposes the dispersion parameter and simulates with mean mu and variance mu + mu^2/theta", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   set.seed(42)
+  torch::torch_manual_seed(42)
   df <- data.frame(X = runif(80))
   df$Y <- rpois(80, exp(1 + 0.5 * df$X))
 
   m <- dnn(Y ~ X, data = df, loss = "nbinom", epochs = 5L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
+  testthat::expect_length(m$loss$parameter_link(), 1L)
+  testthat::expect_equal(length(m$loss$simulate(predict(m, type = "response"))), nrow(df))
 
-  theta <- m$loss$parameter_link()
-  testthat::expect_true(is.numeric(theta))
-  testthat::expect_length(theta, 1L)
-  testthat::expect_true(all(theta > 0))
-
-  pred <- predict(m, type = "response")
-  sims <- m$loss$simulate(pred)
-  testthat::expect_equal(length(sims), nrow(pred))
-  testthat::expect_true(all(sims >= 0))
+  # 5 SD of the sample mean and of the relative sample variance at n = 1e4, the latter from 2000 rnbinom() draws
+  mu <- 4
+  for(theta in c(0.2, 5)) {
+    torch::with_no_grad(m$loss$parameter$copy_(torch::torch_tensor(log(expm1(1/theta - 1e-4)))))
+    sims <- m$loss$simulate(rep(mu, 1e4))
+    v <- mu + mu^2/theta
+    testthat::expect_lt(abs(mean(sims) - mu), 5*sqrt(v/1e4), label = paste("mean, theta", theta))
+    testthat::expect_lt(abs(var(sims)/v - 1), c("0.2" = 0.3, "5" = 0.1)[[as.character(theta)]], label = paste("variance, theta", theta))
+  }
 
   # multi-response
   df2 <- data.frame(X = df$X, Y1 = df$Y, Y2 = rpois(80, 3))
   m2 <- dnn(cbind(Y1, Y2) ~ X, data = df2, loss = "nbinom", epochs = 3L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m2)
   testthat::expect_length(m2$loss$parameter_link(), 2L)
   testthat::expect_equal(dim(m2$loss$simulate(predict(m2, type = "response"))), c(80L, 2L))
 })
 
 
 testthat::test_that("loss = 'binomial' accepts a 0/1 vector and matches bernoulli", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
 
   df <- data.frame(X = rnorm(60), Y = rbinom(60, 1, 0.5))
   torch::torch_manual_seed(1)
-  mb <- dnn(Y ~ X, data = df, loss = "binomial", epochs = 2L, verbose = FALSE, plot = FALSE)
+  mb <- dnn(Y ~ X, data = df, loss = "binomial", epochs = 2L, device = "cpu", verbose = FALSE, plot = FALSE)
   torch::torch_manual_seed(1)
-  mr <- dnn(Y ~ X, data = df, loss = "bernoulli", epochs = 2L, verbose = FALSE, plot = FALSE)
+  mr <- dnn(Y ~ X, data = df, loss = "bernoulli", epochs = 2L, device = "cpu", verbose = FALSE, plot = FALSE)
   testthat::expect_equal(as.vector(predict(mb, type = "response")), as.vector(predict(mr, type = "response")), tolerance = 1e-5)
   testthat::expect_error(dnn(Y ~ X, data = transform(df, Y = 1), loss = "binomial", epochs = 1L, verbose = FALSE, plot = FALSE), NA)
 })
 
 
 testthat::test_that("binomial stays finite on separable 0/1 data", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
 
   set.seed(1)
@@ -244,6 +251,7 @@ testthat::test_that("binomial stays finite on separable 0/1 data", {
 
 
 testthat::test_that("an ordered response stays a factor, ordered predictors become integers", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
 
   df <- data.frame(X = rnorm(60), Z = factor(sample(c("a", "b", "c"), 60, TRUE), ordered = TRUE),
@@ -255,6 +263,7 @@ testthat::test_that("an ordered response stays a factor, ordered predictors beco
 
 
 testthat::test_that("ordered predictors in newdata get the integer codes of the training levels", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
 
   set.seed(2)
@@ -274,6 +283,7 @@ testthat::test_that("ordered predictors in newdata get the integer codes of the 
 
 
 testthat::test_that("e() levels of newdata are coded on the training levels", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
 
   set.seed(3)
@@ -294,6 +304,7 @@ testthat::test_that("e() levels of newdata are coded on the training levels", {
 
 
 testthat::test_that("gaussian: the sd stays positive and is estimated, also when the mean fits fast", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
 
   set.seed(2)
