@@ -271,7 +271,7 @@ cnn <- function(X,
 
   out <- list()
   class(out) <- "citocnn"
-  out$version = "1.2"
+  out$version = "1.3"
   out$net <- net
   out$call <- match.call()
   out$loss <- loss_obj

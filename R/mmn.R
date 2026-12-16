@@ -230,7 +230,7 @@ mmn <- function(formula,
   out <- list()
   class(out) <- "citommn"
   out$net <- net
-  out$version = "1.2"
+  out$version = "1.3"
   out$call <- match.call()
   out$call$formula <- formula
   out$loss <- loss_obj

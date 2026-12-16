@@ -479,7 +479,7 @@ dnn <- function(formula = NULL,
     class(out) <- "citodnn"
     out$net <- net
     out$call <- match.call()
-    out$version = "1.2"
+    out$version = "1.3"
     out$call$formula <- stats::terms.formula(formula, data=data) #suggestion: put formula and Z_formula back together to get nice looking formula of what the network actually does (e.g. for print.citodnn)
     out$Z_formula = Z_formula #redundant: inferable from old_formula
     out$old_formula = old_formula #redundant: see above
