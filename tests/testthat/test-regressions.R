@@ -395,3 +395,48 @@ testthat::test_that("the X/Y interface accepts a response with unnamed columns",
   m = dnn(X = X, Y = cbind(s, size - s), loss = "binomial", epochs = 2L, verbose = FALSE, plot = FALSE)
   testthat::expect_equal(dim(predict(m)), c(60L, 1L))
 })
+
+testthat::test_that("bootstrap replicates store row indices instead of copies of the data", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(16)
+  torch::torch_manual_seed(16L)
+  n = 2000
+  d = data.frame(matrix(rnorm(n*10), n, 10))
+  d$y = d$X1 + rnorm(n)
+  size = function(x) {
+    f = tempfile(fileext = ".rds")
+    on.exit(unlink(f))
+    saveRDS(x, f)
+    file.size(f)
+  }
+  m1 = dnn(y ~ ., data = d, epochs = 1L, verbose = FALSE, plot = FALSE)
+  m = dnn(y ~ ., data = d, epochs = 1L, bootstrap = 10L, verbose = FALSE, plot = FALSE)
+  # every replicate held two copies of the data and its call a third, about 15 single models for B = 10
+  testthat::expect_lt(size(m), 4 * size(m1))
+  r = m$models[[3]]
+  testthat::expect_equal(as.vector(predict(r)), as.vector(predict(r, newdata = d[r$data$indices, ])))
+  f = tempfile(fileext = ".rds")
+  on.exit(unlink(f))
+  saveRDS(m, f)
+  m2 = readRDS(f)
+  testthat::expect_equal(predict(m2), predict(m))
+  r2 = continue_training(m2$models[[3]], epochs = 1L, verbose = FALSE)
+  expect_fitted(r2)
+})
+
+testthat::test_that("tuning with bootstrap_blocking_variable blocks the folds and subsets the blocks per fold", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(17)
+  torch::torch_manual_seed(17L)
+  n = 90
+  d = data.frame(x = rnorm(n))
+  d$y = d$x + rnorm(n)
+  block = factor(rep(1:6, times = c(5, 10, 15, 20, 25, 15)))
+  testthat::expect_message(
+    m <- dnn(y ~ x, data = d, lr = tune(values = c(0.005, 0.01)), epochs = 2L, bootstrap = 2L, bootstrap_blocking_variable = block,
+             tuning = config_tuning(steps = 1, CV = 3), verbose = FALSE, plot = FALSE),
+    "blocked by bootstrap_blocking_variable")
+  expect_fitted(m)
+})

@@ -1206,7 +1206,33 @@ converged_models = function(object, min = 1L) {
   if(sum(ok) < min) stop(paste0(sum(ok), " of ", length(ok), " bootstrap models converged, at least ", min, " needed."), call. = FALSE)
   if(!all(ok)) warning(paste0("Based on ", sum(ok), " of ", length(ok), " bootstrap models, the others did not converge (loss NA or training cancelled). ",
                               "Standard errors and p-values are conditional on convergence."), call. = FALSE)
-  stats::setNames(object$models, paste0("replicate_", seq_along(ok)))[ok]
+  stats::setNames(lapply(object$models, replicate_data), paste0("replicate_", seq_along(ok)))[ok]
+}
+
+# a replicate keeps only its row indices and an environment with the data, which all replicates share and saveRDS() writes once
+slim_replicate = function(m, indices, source) {
+  m$data = m$data[setdiff(names(m$data), c("X", "Y", "data", "Z", "weights", "original"))]
+  m$data$indices = indices
+  m$data$source = source
+  m$call[[1]] = quote(dnn)
+  m$call$data = quote(data[indices, ])
+  if(!is.null(m$call$weights)) m$call$weights = quote(weights[indices, , drop = FALSE])
+  m
+}
+
+data_source = function(data) list2env(list(data = data[c("data", "X", "Y", "Z", "weights")]), parent = emptyenv())
+
+replicate_data = function(m) {
+  if(is.null(m$data$source) || !is.null(m$data$X)) return(m)
+  i = m$data$indices
+  d = m$data$source$data
+  m$data$X = d$X[i, , drop = FALSE]
+  m$data$Y = d$Y[i, , drop = FALSE]
+  m$data$data = d$data[i, , drop = FALSE]
+  if(!is.null(d$Z)) m$data$Z = d$Z[i, , drop = FALSE]
+  if(!is.null(d$weights)) m$data$weights = d$weights[i, , drop = FALSE]
+  m$data$original = d[c("data", "X", "Y", "Z")]
+  m
 }
 
 # classed, so that tuning and bootstrapping can muffle it and report a count instead
@@ -1263,6 +1289,7 @@ check_model <- function(object) {
   }
 
   if(!inherits(object, c("citodnn", "citocnn", "citommn"))) stop("model not of class citodnn, citocnn or citommn")
+  object = replicate_data(object)
 
   pointer_check_net <- tryCatch(object$net$state_dict(), error = function(e) e)
   pointer_check_loss <- tryCatch(object$loss$state_dict(), error = function(e) e)

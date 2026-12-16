@@ -75,6 +75,12 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
 
   cat("Starting hyperparameter tuning...\n")
 
+  blocks = parameters$bootstrap_blocking_variable
+  if(is.null(tuning$blocking) && !is.null(blocks)) {
+    message("Tuning folds are blocked by bootstrap_blocking_variable.")
+    tuning$blocking = factor(blocks)
+  }
+
   if(is.null(tuning$blocking)) {
     set = sample.int(tuning$CV, size = nrow(X), replace = TRUE)
     test_indices = lapply(unique(set), function(s) which(set == s, arr.ind = TRUE))
@@ -132,6 +138,7 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
           #else parameters$Y = Y[-cv]
           parameters$data = data[-cv,,drop=FALSE]
           if(!is.null(weights)) parameters$weights = weights[-cv,,drop=FALSE]
+          if(!is.null(blocks)) parameters$bootstrap_blocking_variable = blocks[-cv]
           m = muffle_na_loss(do.call(dnn, parameters))
 
           loss.fkt <- m$loss
@@ -208,6 +215,7 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
         #else parameters$Y = Y[-cv]
         parameters$data = data[-cv,,drop=FALSE]
         if(!is.null(weights)) parameters$weights = weights[-cv,,drop=FALSE]
+        if(!is.null(blocks)) parameters$bootstrap_blocking_variable = blocks[-cv]
 
         m = muffle_na_loss(do.call(dnn, parameters))
 
@@ -245,6 +253,7 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
   #parameters$Z = Z
   parameters$data = data
   parameters$weights = weights # reset to the full weights for the final model fit (was subset per CV fold above)
+  parameters$bootstrap_blocking_variable = blocks
 
   parameters$bootstrap = tuning$bootstrap
   parameters$bootstrap_parallel = tuning$bootstrap_parallel

@@ -545,6 +545,7 @@ dnn <- function(formula = NULL,
 
     Y_transformed <- as.matrix(Y_torch)
 
+    source = data_source(list(X = X, Y = Y_transformed, data = data, Z = Z, weights = weights))
     if(bootstrap_parallel == FALSE) {
       pb = progress::progress_bar$new(total = bootstrap, format = "[:bar] :percent :eta", width = round(getOption("width")/2))
       models = list()
@@ -571,11 +572,9 @@ dnn <- function(formula = NULL,
           bootstrap = NULL, device = device_old, custom_parameters = custom_parameters, lr_scheduler = lr_scheduler, early_stopping = early_stopping, baseloss = baseloss, burnin = burnin,
           bootstrap_parallel = FALSE, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE]
         )))
-        m$data$indices = indices
-        m$data$original = list(data = data, X = X, Y = Y_transformed, Z = Z) #X, Y, Z redundant
         m$data$ordered_lvls = tmp_data$ordered_lvls
         pb$tick()
-        models[[b]] = m
+        models[[b]] = slim_replicate(m, indices, source)
       }
 
     } else {
@@ -607,10 +606,8 @@ dnn <- function(formula = NULL,
           bootstrap = NULL, device = device_old, custom_parameters = custom_parameters, lr_scheduler = lr_scheduler, early_stopping = early_stopping, baseloss = baseloss, burnin = burnin,
           bootstrap_parallel = FALSE, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE]
         )))
-        m$data$indices = indices
-        m$data$original = list(data = data, X = X, Y = Y_transformed, Z = Z) #X, Y, Z redundant
         m$data$ordered_lvls = tmp_data$ordered_lvls
-        m
+        slim_replicate(m, indices, source)
       })
       if(!is.null(backend)) parabar::stop_backend(backend)
 
@@ -620,7 +617,7 @@ dnn <- function(formula = NULL,
     #out$call for print.citodnnBootstrap ?
     out$old_formula = old_formula #old_formula into out$call ?
     out$loss = loss_obj
-    out$data <- list(X = X, Y = as.matrix(Y_torch), data = data, Z = Z, Zlevels = tmp_data$Zlevels, ordered_lvls = tmp_data$ordered_lvls) #X, Y, Z redundant
+    out$data <- list(X = X, Y = as.matrix(Y_torch), data = data, Z = Z, weights = weights, Zlevels = tmp_data$Zlevels, ordered_lvls = tmp_data$ordered_lvls)
     out$device = device_old
     out$response_column = response_column #redundant: inferable from old_formula
 

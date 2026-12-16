@@ -150,6 +150,7 @@ continue_training.citodnnBootstrap <- function(model,
                                       Y = NULL,
                                       ...) {
 
+  model$models = lapply(model$models, replicate_data)
   if(parallel == FALSE) {
     pb = progress::progress_bar$new(total = length(model$models), format = "[:bar] :percent :eta", width = round(getOption("width")/2))
 
@@ -178,7 +179,14 @@ continue_training.citodnnBootstrap <- function(model,
   }
 
   # all replicates were continued on the same new data, the ensemble has to report it too
-  if(!is.null(data) | !is.null(X)) model$data[names(model$models[[1]]$data)] = model$models[[1]]$data
+  if(!is.null(data) | !is.null(X)) {
+    new = model$models[[1]]$data
+    new = new[setdiff(names(new), c("indices", "original"))]
+    model$data[names(new)] = new
+    model$models = lapply(model$models, slim_replicate, indices = seq_len(nrow(model$data$X)), source = data_source(model$data))
+  } else {
+    model$models = lapply(model$models, function(m) if(is.null(m$data$source)) m else slim_replicate(m, m$data$indices, m$data$source))
+  }
   model$successfull = bootstrap_status(model$models)
 
   return(model)

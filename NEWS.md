@@ -14,8 +14,9 @@
 ## New features
 
 * `simulate()`, `logLik()` and `fitted()` for `dnn()` models, for losses that correspond to a likelihood (gaussian, poisson, nbinom, bernoulli, binomial); `simulate()` on bootstrapped models draws one replicate per simulation. `logLik()` has `df = NA`. The nbinom `loss$simulate()` used the first dispersion for every response of a multi-response model, recycled down the rows (#155, #16, #87, #120).
-* `predict(interval = "prediction")` for the gaussian, poisson and nbinom losses: exact quantiles of the fitted distribution, or draws pooled over the replicates of a bootstrapped model. `interval = "confidence"` for bootstrapped models gives quantiles over the replicates. Other losses stop with a message that a likelihood is required (#156, #52, #71).
+* `predict(interval = "prediction")` for the gaussian, poisson and nbinom losses: exact quantiles of the fitted distribution, or draws pooled over the replicates of a bootstrapped model. `interval = "confidence"` for bootstrapped models gives quantiles over the replicates. Other losses stop with a message that a likelihood is required (#156, #52).
 * `?summary.citodnn` documents `out_of_bag = TRUE` for the permutation importance of bootstrapped models and that all importances are computed in-sample (#157).
+* Bootstrap replicates store their row indices instead of copies of the data; the data are kept once and shared by all replicates. A saved model with 50 replicates (n = 5000, 20 predictors) shrank from 228 MB to 54 MB; the rest is mostly the cached conditional effects.
 * `mmn(num_threads = )` as in `cnn()` (#131).
 * `raster_close()` and `cito_decoder_available()` are exported (#131).
 
@@ -34,6 +35,7 @@
 * After `model$use_model_epoch = "best"` and a `predict()`, switching back to `"last"` still predicted with the best-epoch weights, because the net is shared between copies of the model object; the loaded epoch is now recorded on the net (#159).
 * `e(lambda = l)` and the other `e()` arguments are evaluated in the formula's environment, so variables defined inside a function work; before, `e(lambda = lambda)` silently took the `lambda` of `dnn()` (#160).
 * The X/Y interface failed for a response matrix with partly unnamed columns, e.g. `Y = cbind(s, size - s)` for the binomial loss (#161).
+* Tuning with `bootstrap_blocking_variable` failed with the formula interface, because the blocking variable was not subset to the training rows of each fold. It is subset now, and the folds are blocked by it when `config_tuning(blocking = )` is not given.
 * `dnn()` without `data` takes the variables from the formula's environment, e.g. `with(iris, dnn(Sepal.Length ~ Species))` (#69).
 
 # cito 1.2.1
