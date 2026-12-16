@@ -1,7 +1,7 @@
 ---
 title: "Introduction to cito"
 author: "Christian Amesoeder & Maximilian Pichler"
-date: "2026-11-22"
+date: "2026-12-16"
 abstract: "'cito' allows you to build and train neural networks using the R formula syntax. It relies on the 'torch' package for numerical computations and optional graphic card support."
 output:
  rmarkdown::html_vignette:
@@ -27,7 +27,7 @@ Before using 'cito' make sure that the current version of 'torch' is installed a
 
 ``` r
 if(!require(torch)) install.packages("torch")
-#> Loading required package: torch
+#> Lade nötiges Paket: torch
 library(torch)
 if(!torch_is_installed()) install_torch()
 
@@ -143,8 +143,11 @@ At the start of the training we calculate a baseline loss for an an intercept on
 
 ``` r
 nn.fit <- dnn(Sepal.Length~. , data = data, epochs = 50, lr = 0.6, loss = "mse", verbose = FALSE) # lr too high
-#> Warning: Loss is NA, training stopped. Please adjust hyperparameters. See
-#> vignette('B-Training_neural_networks') for help.
+#> Warning: Loss is NA or infinite, training stopped. Likely causes are numeric
+#> predictors or a response on a large scale (cito does not scale them, see
+#> ?scale) or a learning rate too high for the optimizer (lr = 0.6). Largest sd or
+#> |mean| in the last batch: Sepal.Width (1.12), response 1 (1.11), Petal.Length
+#> (1.06). See vignette('B-Training_neural_networks') for help.
 ```
 
 vs
@@ -222,8 +225,8 @@ fit_fe = dnn(Y ~ X1 + Precp + fe(Temp + I(Temp^2)) + e(Site, dim = 2),
 # the linear effects, simulated as 1.0 and -0.5
 coef(fit_fe)$fixed_effects
 #>                 [,1]
-#> Temp       1.0243872
-#> I(Temp^2) -0.5239018
+#> Temp       1.0090425
+#> I(Temp^2) -0.5098175
 ```
 
 Here `Precp` enters the network although its true effect is linear; a variable can enter either the network or `fe()`, not both. In `mmn()` and with `custom` networks `fe()` is not available yet.
@@ -251,15 +254,15 @@ summary(nn.fit)
 #> 
 #> Feature Importance:
 #>       variable importance_1
-#> 1  Sepal.Width   0.11112189
-#> 2 Petal.Length   1.26439386
-#> 3  Petal.Width   0.01322485
+#> 1  Sepal.Width   0.14504706
+#> 2 Petal.Length   1.16720216
+#> 3  Petal.Width   0.06346713
 #> 
 #> Average Conditional Effects:
 #>                    [,1]
-#> Sepal.Width   0.3321385
-#> Petal.Length  1.1088957
-#> Petal.Width  -0.1206920
+#> Sepal.Width   0.3842885
+#> Petal.Length  1.0807106
+#> Petal.Width  -0.2558573
 ```
 
 
@@ -291,17 +294,17 @@ summary(nn.fit)
 #> 
 #> ── Feature Importance
 #>                  Importance Std.Err Z value Pr(>|z|)    
-#> Sepal.Width ->       0.1076  0.0240    4.48  7.3e-06 ***
-#> Petal.Length ->      2.4498  0.3899    6.28  3.3e-10 ***
-#> Petal.Width ->       0.1675  0.0914    1.83    0.067 .  
+#> Sepal.Width ->       0.1030  0.0209    4.93  8.0e-07 ***
+#> Petal.Length ->      2.4634  0.4461    5.52  3.3e-08 ***
+#> Petal.Width ->       0.1596  0.1008    1.58     0.11    
 #> ---
 #> Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 #> 
 #> ── Average Conditional Effects
 #>                      ACE Std.Err Z value Pr(>|z|)    
-#> Sepal.Width ->    0.3105  0.0412    7.53  5.1e-14 ***
-#> Petal.Length ->   1.5437  0.1212   12.73  < 2e-16 ***
-#> Petal.Width ->   -0.3799  0.1194   -3.18   0.0015 ** 
+#> Sepal.Width ->    0.3050  0.0382    7.98  1.4e-15 ***
+#> Petal.Length ->   1.5452  0.1420   10.89  < 2e-16 ***
+#> Petal.Width ->   -0.3682  0.1348   -2.73   0.0063 ** 
 #> ---
 #> Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 ```
@@ -340,7 +343,7 @@ PDP(nn.fit)
 
 ``` r
 library(effects)
-#> Loading required package: carData
+#> Lade nötiges Paket: carData
 #> lattice theme set by effectsTheme()
 #> See ?effectsTheme for details.
 plot(allEffects(lm(Sepal.Length~., data = df)))
@@ -520,12 +523,12 @@ You can continue the training process of an existing model with continue_trainin
 nn.fit <- continue_training(nn.fit, epochs = 12, verbose=FALSE)
 head(predict(nn.fit))
 #>         [,1]
-#> 1 -1.0022138
-#> 2 -1.3900149
-#> 3 -1.3049076
-#> 4 -1.2474602
-#> 5 -0.9278000
-#> 6 -0.5760441
+#> 1 -1.0086324
+#> 2 -1.4359249
+#> 3 -1.3579814
+#> 4 -1.2834547
+#> 5 -0.9227953
+#> 6 -0.5605443
 ```
 
 It also allows you to change any training parameters, for example the learning rate. You can analyze the training process with analyze_training().
@@ -539,6 +542,7 @@ nn.fit <- continue_training(nn.fit,
                             epochs = 32,
                             changed_params = list(lr = 0.001, batchsize = 16),
                             verbose = FALSE)
+#> Optimizer and learning rate scheduler are re-initialized: 'lr', 'optimizer' or 'lr_scheduler' was changed.
 ```
 
 ## The best of both worlds - combining statistical models and deep learning
@@ -592,7 +596,7 @@ testDispersion(res)
 #> 	simulated
 #> 
 #> data:  simulationOutput
-#> dispersion = 25.662, p-value < 2.2e-16
+#> dispersion = 22.316, p-value < 2.2e-16
 #> alternative hypothesis: two.sided
 ```
 
@@ -608,7 +612,7 @@ m2 = dnn(Y~., data = df, loss = "nbinom", lr = 0.005, epochs = 300L, verbose = F
 ``` r
 # Dispersion parameter:
 m2$loss$parameter_link()
-#> [1] 0.5420804
+#> [1] 0.5445096
 ```
 
 We have a custom implementation of the negative binomial distribution (which is similar to the "nbinom1" of glmmTMB (the nbinom converges to a poisson as the dispersion parameters approaches infinity)) which is why we provide a simulate function:
@@ -636,7 +640,7 @@ testDispersion(res)
 #> 	simulated
 #> 
 #> data:  simulationOutput
-#> dispersion = 2.411, p-value < 2.2e-16
+#> dispersion = 2.4931, p-value < 2.2e-16
 #> alternative hypothesis: two.sided
 ```
 
