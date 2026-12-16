@@ -323,6 +323,9 @@ dnn <- function(formula = NULL,
     }
   }
 
+  # model.matrix() drops rows with NAs, the blocking variable has to follow them as the weights do
+  if(!is.null(bootstrap_blocking_variable) && !is.null(data)) names(bootstrap_blocking_variable) = rownames(data.frame(data))
+
   tmp_data = get_X_Y(formula, X, Y, data)
   old_formula = tmp_data$old_formula
   X = tmp_data$X
@@ -338,6 +341,7 @@ dnn <- function(formula = NULL,
   if(!is.null(weights)) {
     weights = weights[rownames(X),,drop=FALSE]
   }
+  if(!is.null(names(bootstrap_blocking_variable))) bootstrap_blocking_variable = unname(bootstrap_blocking_variable[rownames(X)])
 
   if(!is.null(Z)) {
 
@@ -391,16 +395,17 @@ dnn <- function(formula = NULL,
   ### Hyperparameter tuning ###
   #TODO: Adjust for new loss objects
   if(length(tuner) != 0 ) {
-    parameters = as.list(match.call())
-    parameters[!nzchar(names(parameters))] = NULL
-    parameters$custom_parameters = custom_parameters
-    # force evaluation, the symbols would not be resolvable in tuning_function()
-    parameters$custom = custom
-    parameters$loss = loss
-    parameters$hooks = hooks
-    parameters$lr_scheduler = lr_scheduler
-    #parameters$hidden = hidden
+    # values, not the symbols of match.call(), which the tuning workers cannot resolve (#152).
+    # X and Y are already in data, which tuning_function() splits into the folds
+    parameters = mget(names(formals()), environment())
+    parameters[c("X", "Y")] = NULL
+    parameters$device = device_old
     model = tuning_function(tuner, parameters, X, Y, Z, weights, data, old_formula, tuning, Y_torch, loss, device_old) # add Z....
+    if(inherits(model, "citodnn")) {
+      terms = model$call$formula
+      model$call = match.call()
+      model$call$formula = terms
+    }
     return(model)
   }
 
@@ -541,10 +546,7 @@ dnn <- function(formula = NULL,
           indices <- sample(nrow(data),replace = TRUE)
         } else {
           sample_lvls = sample(unique(bootstrap_blocking_variable),length(unique(bootstrap_blocking_variable)),replace = TRUE)
-          indices=
-            sapply(sample_lvls, function(lvl) {
-              return((1:nrow(data))[bootstrap_blocking_variable == lvl])
-          }) |> c()
+          indices = unlist(lapply(sample_lvls, function(lvl) which(bootstrap_blocking_variable == lvl)))
         }
         #Alternative that doesn't require future editing when new arguments are added to dnn() (e.g. burnin, baseloss are missing)
         #call <- match.call()
@@ -553,13 +555,14 @@ dnn <- function(formula = NULL,
         #call$verbose <- FALSE
         #call$bootstrap <- NULL
         #m = eval(call)
-        m = do.call(dnn, args = list(
+        # one warning with the count after the loop instead of one per diverged replicate
+        m = muffle_na_loss(do.call(dnn, args = list(
           formula = old_formula, data = data[indices,], loss = loss, hidden = hidden, activation = activation, custom = custom, ce = ce,
           bias = bias, validation = validation, lambda = lambda, alpha = alpha, lr = lr, dropout = dropout, hooks = hooks,
           optimizer = optimizer, batchsize = batchsize, shuffle = shuffle, epochs = epochs, plot = FALSE, verbose = FALSE,
           bootstrap = NULL, device = device_old, custom_parameters = custom_parameters, lr_scheduler = lr_scheduler, early_stopping = early_stopping, baseloss = baseloss, burnin = burnin,
           bootstrap_parallel = FALSE, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE]
-        ))
+        )))
         m$data$indices = indices
         m$data$original = list(data = data, X = X, Y = Y_transformed, Z = Z) #X, Y, Z redundant
         m$data$ordered_lvls = tmp_data$ordered_lvls
@@ -587,18 +590,15 @@ dnn <- function(formula = NULL,
           indices <- sample(nrow(data),replace = TRUE)
         } else {
           sample_lvls = sample(unique(bootstrap_blocking_variable),length(unique(bootstrap_blocking_variable)),replace = TRUE)
-          indices=
-            sapply(sample_lvls, function(lvl) {
-              return((1:nrow(data))[bootstrap_blocking_variable == lvl])
-            }) |> c()
+          indices = unlist(lapply(sample_lvls, function(lvl) which(bootstrap_blocking_variable == lvl)))
         }
-        m = do.call(dnn, args = list(
+        m = muffle_na_loss(do.call(dnn, args = list(
           formula = old_formula, data = data[indices,], loss = loss, hidden = hidden, activation = activation, custom = custom, ce = ce,
           bias = bias, validation = validation,lambda = lambda, alpha = alpha,lr = lr, dropout = dropout, hooks = hooks,
           optimizer = optimizer,batchsize = batchsize,shuffle = shuffle, epochs = epochs, plot = FALSE, verbose = FALSE,
           bootstrap = NULL, device = device_old, custom_parameters = custom_parameters, lr_scheduler = lr_scheduler, early_stopping = early_stopping, baseloss = baseloss, burnin = burnin,
           bootstrap_parallel = FALSE, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE]
-        ))
+        )))
         m$data$indices = indices
         m$data$original = list(data = data, X = X, Y = Y_transformed, Z = Z) #X, Y, Z redundant
         m$data$ordered_lvls = tmp_data$ordered_lvls
@@ -616,7 +616,7 @@ dnn <- function(formula = NULL,
     out$device = device_old
     out$response_column = response_column #redundant: inferable from old_formula
 
-    out$successfull = any(!sapply(models, function(m) m$successfull) == 0)
+    out$successfull = bootstrap_status(models)
 
   }
   return(out)
@@ -789,7 +789,7 @@ print.summary.citodnn <- function(x, ... ){
 #' @rdname summary.citodnn
 #' @export
 summary.citodnnBootstrap <- function(object,importance = c("ce", "permutation"), n_permute = 10, device = NULL, adjust_se = FALSE, type = c("response", "link"), ...){
-  object$models <- lapply(object$models, check_model)
+  object$models <- lapply(converged_models(object, min = 2L), check_model)
   importance = match.arg(importance)
   type <- match.arg(type)
   out <- list()
@@ -848,7 +848,8 @@ summary.citodnnBootstrap <- function(object,importance = c("ce", "permutation"),
       )
       colnames(coefmat) = c("Importance", "Std.Err", "Z value", "Pr(>|z|)")
       resp = object$loss$responses[i-1]
-      if(inherits(object$loss, "cross-entropy loss")) resp = object$response_column
+      # one joint importance for the softmax losses, see get_importance()
+      if(ncol(out$importance[[1]]) == 2 && length(object$loss$responses) > 1) resp = if(is.null(object$response_column)) "joint" else object$response_column
       rownames(coefmat) = paste0(out$importance[[1]]$variable, " -> ", resp)
       if(ncol(out$importance[[1]]) > 2) coefmat = rbind(coefmat, c(NA))
       res_imps[[i-1]] = coefmat
@@ -945,9 +946,8 @@ print.summary.citodnnBootstrap <- function(x, ... ){
   # stats::printCoefmat(x$ASCE_coefmat, signif.stars = getOption("show.signif.stars"), digits = 3, na.print = "")
 
 
-  out$importance = x$res_imps
-  out$ACE = x$res_ACE
-  #out$AbsCE = x$res_ASCE
+  out$importance = x$importance_coefmat
+  out$ACE = x$ACE_coefmat
   return(invisible(out))
 }
 
@@ -976,7 +976,9 @@ coef.citodnn <- function(object, ...) {
 #' @rdname coef.citodnn
 #' @export
 coef.citodnnBootstrap <- function(object, ...) {
-  return(lapply(object$models, stats::coef))
+  ok = replicate_converged(object$models)
+  if(!all(ok)) warning(paste0(sum(!ok), " of ", length(ok), " bootstrap models did not converge: ", paste(which(!ok), collapse = ", "), "."), call. = FALSE)
+  return(stats::setNames(lapply(object$models, stats::coef), paste0("replicate_", seq_along(ok))))
 }
 
 
@@ -984,7 +986,7 @@ coef.citodnnBootstrap <- function(object, ...) {
 #'
 #' @param object a model created by \code{\link{dnn}}
 #' @param newdata new data for predictions
-#' @param type type of predictions. The default is on the scale of the linear predictor, "response" is on the scale of the response, and "class" means that class predictions are returned (if it is a classification task)
+#' @param type type of predictions. The default is on the scale of the linear predictor, "response" is on the scale of the response, and "class" returns class predictions: the most probable class for cross-entropy, multinomial and clogit, and the response probability thresholded at 0.5 for binomial, bernoulli and mvp. Not available for losses without classes (mse, mae, gaussian, poisson, nbinom)
 #' @param device device on which network should be trained on.
 #' @param batchsize number of samples that are predicted at the same time
 #' @param reduce predictions from bootstrapped model are by default reduced (mean, optional median or none)
@@ -1055,16 +1057,14 @@ predict.citodnn <- function(object,
     dl <- get_data_loader(X, Z, batch_size = batchsize, shuffle = FALSE)
   }
 
-  pred <- NULL
+  # collected and bound once, rbind() per batch is quadratic in the number of batches (#132)
+  pred <- list()
   coro::loop(for(b in dl) {
-    if(is.null(pred)) {
-      if(is.null(Z)) pred <- torch::as_array(link(object$net(b[[1]]$to(device = device, non_blocking= TRUE), return_embeddings = return_embeddings))$to(device="cpu"))
-      else pred <- torch::as_array(link(object$net(b[[1]]$to(device = device, non_blocking= TRUE), b[[2]]$to(device = device, non_blocking = TRUE), return_embeddings = return_embeddings))$to(device="cpu"))
-    } else {
-      if(is.null(Z)) pred <- rbind(pred, torch::as_array(link(object$net(b[[1]]$to(device = device, non_blocking= TRUE), return_embeddings = return_embeddings))$to(device="cpu")))
-      else pred <- rbind(pred, torch::as_array(link(object$net(b[[1]]$to(device = device, non_blocking= TRUE), b[[2]]$to(device = device, non_blocking = TRUE), return_embeddings = return_embeddings))$to(device="cpu")))
-    }
+    if(is.null(Z)) out <- object$net(b[[1]]$to(device = device, non_blocking= TRUE), return_embeddings = return_embeddings)
+    else out <- object$net(b[[1]]$to(device = device, non_blocking= TRUE), b[[2]]$to(device = device, non_blocking = TRUE), return_embeddings = return_embeddings)
+    pred[[length(pred) + 1]] <- torch::as_array(link(out)$to(device="cpu"))
   })
+  pred <- do.call(rbind, pred)
 
   if(!is.null(sample_names)) rownames(pred) <- sample_names
 
@@ -1072,8 +1072,8 @@ predict.citodnn <- function(object,
 
     if(!is.null(object$loss$responses)) {
       colnames(pred) <- object$loss$responses
-      if(type == "class") pred <- factor(apply(pred, 1, function(x) object$loss$responses[which.max(x)]), levels = object$loss$responses)
     }
+    if(type == "class") pred <- class_prediction(object$loss, pred)
   }
 
   return(pred)
@@ -1101,17 +1101,14 @@ predict.citodnnBootstrap <- function(object,
 
   # a factor per replicate cannot be aggregated, so for type = "class" the replicates are
   # averaged on the response scale and the class is taken from the aggregate
-  predictions = lapply(object$models, function(m) stats::predict(m, newdata = newdata, type = if(type == "class") "response" else type, device = device, batchsize = batchsize))
+  predictions = lapply(converged_models(object), function(m) stats::predict(m, newdata = newdata, type = if(type == "class") "response" else type, device = device, batchsize = batchsize))
   predictions = abind::abind(predictions, along = 0L)
 
   if(reduce == "none") return(predictions)
 
   aggregated = if(reduce == "mean") apply(predictions, 2:3, mean) else apply(predictions, 2:3, stats::median)
 
-  if(type == "class") {
-    responses = object$models[[1]]$loss$responses
-    return(factor(responses[apply(aggregated, 1, which.max)], levels = responses))
-  }
+  if(type == "class") return(class_prediction(object$models[[1]]$loss, aggregated))
   return(aggregated)
 }
 

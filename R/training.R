@@ -1,8 +1,9 @@
-train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_new = FALSE, init_optimizer=TRUE){
+train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_new = FALSE, init_optimizer=TRUE, resume = FALSE){
   model$net$to(device = device)
   model$loss$to(device = device)
   model$net$train(TRUE)
   model$loss$train(TRUE)
+  previous_ok = !identical(model$successfull, 0)
   model$successfull = 1
   model$use_model_epoch <- "last"
   model$loaded_model_epoch <- "last"
@@ -12,21 +13,38 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
   hooks = model$training_properties$hooks
   model$hooks_result = list()
 
-  ### Optimizer ###
-  #if(init_optimizer) {
-  # always reinitiliaze optimizer, otherwise tensors will be disconnected from optimizer because of device mvs. (see below)
-    optimizer <- get_optimizer(optimizer = model$training_properties$optimizer,
-                               parameters = c(model$net$parameters, model$loss$parameters),
-                               lr = model$training_properties$lr)
-  #} else {
-    #optimizer = model$optimizer # TODO check that optimizer exists
-  #}
-  ### LR Scheduler ###
+  # built on the target device and then loaded: an optimizer kept across a device move holds disconnected tensors
+  parameters = c(model$net$parameters, model$loss$parameters)
+  optimizer <- get_optimizer(optimizer = model$training_properties$optimizer,
+                             parameters = parameters,
+                             lr = model$training_properties$lr)
   scheduler <- NULL
   if(!is.null(model$training_properties$lr_scheduler)){
     scheduler <- get_lr_scheduler(lr_scheduler = model$training_properties$lr_scheduler, optimizer = optimizer)
   }
+  if(!init_optimizer) {
+    problem = optimizer_state_problem(model, parameters, previous_ok)
+    if(is.null(problem)) {
+      optimizer$load_state_dict(torch::torch_load(model$optimizer_state$optimizer, device = device))
+      if(!is.null(scheduler)) scheduler$load_state_dict(model$optimizer_state$scheduler)
+    } else {
+      message(paste0("Optimizer and learning rate scheduler are re-initialized: ", problem, "."))
+    }
+  }
 
+  best_train_loss = Inf
+  best_val_loss = Inf
+  counter = 0
+  # continuing on the same data: early stopping and the best epoch carry on from the previous training
+  if(resume && !is.null(model$losses)) {
+    done = model$losses[!is.na(model$losses$train_l), , drop = FALSE]
+    previous = if(is.null(valid_dl)) done$train_l else done$valid_l
+    if(any(is.finite(previous))) {
+      best = which.min(previous)
+      if(is.null(valid_dl)) best_train_loss = previous[best] else best_val_loss = previous[best]
+      counter = nrow(done) - best + 1
+    }
+  }
 
   if(is.null(model$losses)){
     model$losses <- data.frame(epoch=c(1:epochs),train_l=NA,valid_l= NA)
@@ -36,10 +54,6 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
   }
 
   regularize <- model$training_properties$lambda!=0
-
-  best_train_loss = Inf
-  best_val_loss = Inf
-  counter = 0
 
   for (epoch in min(which(is.na(model$losses$train_l))):(epochs+ min(which(is.na(model$losses$train_l))) - 1)) {
     train_l <- c()
@@ -103,8 +117,9 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
       train_l <- c(train_l, loss$item())
     })
 
-    if(is.na(loss$item())) {
-      warning("Loss is NA, training stopped. Please adjust hyperparameters. See vignette('B-Training_neural_networks') for help.", call. = FALSE)
+    # the epoch mean, not the last batch: a NaN or Inf in any batch has already corrupted the weights
+    if(!is.finite(mean(train_l))) {
+      warning(loss_na_warning(model, inputs[[1]], target))
       model$successfull = 0
       break
     }
@@ -243,7 +258,10 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
   model$last_epoch_net_state_dict <- torch::torch_serialize(model$net$state_dict())
   model$last_epoch_loss_state_dict <- torch::torch_serialize(model$loss$state_dict())
 
-  model$optimizer = optimizer #TODO: Save Optimizer and LR_scheduler
+  model$optimizer_state = list(optimizer = torch::torch_serialize(optimizer$state_dict()),
+                               scheduler = scheduler_state(scheduler),
+                               shapes = lapply(parameters, dim),
+                               config = model$training_properties[c("optimizer", "lr", "lr_scheduler")])
 
   model$use_model_epoch <- "last"
   model$loaded_model_epoch <- "last"
@@ -460,12 +478,13 @@ config_lr_scheduler <- function(type = c("lambda", "multiplicative", "reduce_on_
   out <- list()
   out$lr_scheduler <- type
   class(out) <- "cito_lr_scheduler"
-  mc <- match.call(expand.dots = TRUE)
+  # evaluated values, a symbol from match.call() is not found inside a function or on a tuning worker (#140)
+  mc <- list(..., verbose = verbose)
   if (verbose) cat(paste0("Learning rate Scheduler ",out$lr_scheduler, "\n"))
   if (out$lr_scheduler == "lambda"){
     if("lr_lambda" %in% names(mc)){
       out$lr_lambda <- mc$lr_lambda
-      if (verbose) cat(paste0("lr_lambda: [", out$lr_lambda, "]\n"))
+      if (verbose) cat(paste0("lr_lambda: [", deparse1(out$lr_lambda), "]\n"))
     } else{
       warning("You need to supply lr_lambda to this function")
     }
@@ -477,7 +496,7 @@ config_lr_scheduler <- function(type = c("lambda", "multiplicative", "reduce_on_
   }else if (out$lr_scheduler == "multiplicative"){
     if("lr_lambda" %in% names(mc)){
       out$lr_lambda <- mc$lr_lambda
-      if (verbose) cat(paste0("lr_lambda: [", out$lr_lambda, "]\n"))
+      if (verbose) cat(paste0("lr_lambda: [", deparse1(out$lr_lambda), "]\n"))
     } else{
       warning("You need to supply lr_lambda to this function")
     }
@@ -560,7 +579,7 @@ config_lr_scheduler <- function(type = c("lambda", "multiplicative", "reduce_on_
 
   }
 
-  for(var in names(mc)[2:length(names(mc))]){
+  for(var in names(mc)){
     if(!(var %in%c( "type", "verbose"))){
       if(!(var%in% names(out))){
         warning(paste0(var, " could not be assigned to ", out$lr_scheduler," scheduler \n"))
@@ -578,12 +597,15 @@ get_lr_scheduler<- function(lr_scheduler, optimizer){
     stop( "Please provide a learning rate scheduler config object created by config_lr_scheduler()")
   }
 
-  param_lr_scheduler <- list(optimizer = optimizer)
-  for (i in seq_len(length(names(lr_scheduler)))){
-    if(names(lr_scheduler)[i]!= "lr_scheduler") {
-      param_lr_scheduler <- append(param_lr_scheduler,unlist(unname(lr_scheduler[i])))
-    }
-  }
+  # by name: positionally, one_cycle received last_epoch and final_div_factor swapped
+  args <- lr_scheduler[names(lr_scheduler) != "lr_scheduler"]
+  # values not given in the call are taken from the torch formals and are still unevaluated
+  args <- lapply(args, function(a) {
+    if(is.list(a) && length(a) == 1) a <- a[[1]]
+    if(is.language(a)) a <- eval(a)
+    a
+  })
+  param_lr_scheduler <- c(list(optimizer = optimizer), args)
   scheduler <- switch(tolower(lr_scheduler$lr_scheduler),
                       "step" = do.call(torch::lr_step,param_lr_scheduler),
                       "one_cycle" = do.call(torch::lr_one_cycle,param_lr_scheduler),

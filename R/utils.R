@@ -395,7 +395,6 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
           }
         }
 
-        if(!is.null(self$parameters)) list2env(self$parameters, envir = environment(fun=self$loss.fkt))
 
         Y_base <- torch::torch_tensor(matrix(colMeans(Y), nrow(Y), ncol(Y), byrow = TRUE), dtype = torch::torch_float32())
         if(is.null(baseloss)) {
@@ -407,8 +406,12 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
         else self$baseloss = baseloss
       },
       forward = function(pred, true, weights = NULL) {
-        if("weights" %in% names(formals(self$loss.fkt))) return(self$loss.fkt(pred=pred, true=true, weights = weights))
-        else return(self$loss.fkt(pred=pred, true=true))
+        # bound per call: after to(device), clone or readRDS the parameters are new tensors, and the
+        # user's environment (often the global one) must not be written to
+        f = self$loss.fkt
+        if(length(self$parameters)) environment(f) = list2env(self$parameters, parent = environment(self$loss.fkt))
+        if("weights" %in% names(formals(f))) return(f(pred=pred, true=true, weights = weights))
+        else return(f(pred=pred, true=true))
         },
       link = function(x) {x},
       invlink = function(x) {x},
@@ -515,6 +518,7 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
             else self$control_level <- NULL
           }
 
+          if(!is.null(self$control_level)) self$levels <- if(is.numeric(Y)) c("0", "1") else levels(factor(if(is.data.frame(Y)) Y[,1] else Y))
           self$y_dim = 1
           if(is.null(self$control_level)) self$responses <- "p(success)"
           else self$responses <- paste0("p(NOT ", self$control_level, ")")
@@ -1158,6 +1162,82 @@ re_init = function(param, param_r) {
   return(param)
 }
 
+# binomial and bernoulli have one column per response, which.max over it gave every row the same class (#137)
+class_prediction = function(loss, pred) {
+  if(inherits(loss, c("mean squared error loss", "mean absolute error loss", "gaussian loss", "poisson loss", "negative binomial loss")))
+    stop("type = 'class' is only available for classification losses (cross-entropy, binomial, bernoulli, multinomial, clogit, mvp).", call. = FALSE)
+  if(inherits(loss, c("binomial loss", "bernoulli loss", "multivariate probit loss"))) {
+    lv = if(is.null(loss$levels)) c("0", "1") else loss$levels
+    if(ncol(pred) > 1) return((pred >= 0.5) * 1L)
+    return(stats::setNames(factor(lv[(pred[, 1] >= 0.5) + 1L], levels = lv), rownames(pred)))
+  }
+  if(ncol(pred) == 1) stop("type = 'class' needs one output per class, or a binomial, bernoulli or mvp loss.", call. = FALSE)
+  responses = if(is.null(loss$responses)) seq_len(ncol(pred)) else loss$responses
+  stats::setNames(factor(responses[apply(pred, 1, which.max)], levels = responses), rownames(pred))
+}
+
+replicate_converged = function(models) vapply(models, function(m) isTRUE(m$successfull == 1), logical(1))
+
+# after fitting or continuing a bootstrap: TRUE only if every replicate converged, and say how many did not
+bootstrap_status = function(models) {
+  ok = replicate_converged(models)
+  if(!all(ok)) warning(paste0(sum(!ok), " of ", length(ok), " bootstrap models did not converge (loss NA or training cancelled). ",
+                              "predict(), summary() and the xAI functions use the converged ones only."), call. = FALSE)
+  all(ok)
+}
+
+# diverged replicates turned every aggregate into NaN (#145); dropping them is not random, so the
+# uncertainty is conditional on convergence, which the warning says every time
+converged_models = function(object, min = 1L) {
+  ok = replicate_converged(object$models)
+  if(sum(ok) < min) stop(paste0(sum(ok), " of ", length(ok), " bootstrap models converged, at least ", min, " needed."), call. = FALSE)
+  if(!all(ok)) warning(paste0("Based on ", sum(ok), " of ", length(ok), " bootstrap models, the others did not converge (loss NA or training cancelled). ",
+                              "Standard errors and p-values are conditional on convergence."), call. = FALSE)
+  stats::setNames(object$models, paste0("replicate_", seq_along(ok)))[ok]
+}
+
+# classed, so that tuning and bootstrapping can muffle it and report a count instead
+loss_na_warning = function(model, x, y) {
+  scale_of = function(t, nm, prefix) {
+    if(!inherits(t, "torch_tensor") || t$dim() != 2 || !t$is_floating_point()) return(NULL)
+    m = as.matrix(t$cpu())
+    stats::setNames(pmax(apply(m, 2, stats::sd), abs(colMeans(m))), if(length(nm) == ncol(m)) nm else paste0(prefix, seq_len(ncol(m))))
+  }
+  s = sort(c(scale_of(x, colnames(model$data$X), "predictor "), scale_of(y, model$loss$responses, "response ")), decreasing = TRUE)
+  s = s[is.finite(s)][seq_len(min(3, sum(is.finite(s))))]
+  diagnosis = if(length(s)) paste0(" Largest sd or |mean| in the last batch: ", paste0(names(s), " (", signif(s, 3), ")", collapse = ", "), ".") else ""
+  msg = paste0("Loss is NA or infinite, training stopped. Likely causes are numeric predictors or a response on a large scale (cito does not scale them, see ?scale) ",
+               "or a learning rate too high for the optimizer (lr = ", model$training_properties$lr, ").", diagnosis,
+               " See vignette('B-Training_neural_networks') for help.")
+  structure(class = c("cito_loss_na", "warning", "condition"), list(message = msg, call = NULL))
+}
+
+# the scheduler's state_dict() keeps lr_lambda functions, which have no place in a saved model
+scheduler_state = function(scheduler) {
+  if(is.null(scheduler)) return(NULL)
+  state = scheduler$state_dict()
+  state[!vapply(state, function(x) is.function(x) || (is.list(x) && any(vapply(x, is.function, logical(1)))), logical(1))]
+}
+
+# NULL when the stored optimizer state can be resumed, otherwise the reason why not
+optimizer_state_problem = function(model, parameters, previous_ok) {
+  state = model$optimizer_state
+  if(is.null(state)) return("the model stores no optimizer state (fitted with cito <= 1.2)")
+  if(!previous_ok) return("the previous training did not converge")
+  if(!identical(state$config, model$training_properties[c("optimizer", "lr", "lr_scheduler")], ignore.environment = TRUE)) return("'lr', 'optimizer' or 'lr_scheduler' was changed")
+  if(!identical(state$shapes, lapply(parameters, dim))) return("the parameters of the model changed")
+  s = state$scheduler
+  if(!is.null(s$total_steps) && s$last_epoch >= s$total_steps) return("the one-cycle schedule is exhausted")
+  NULL
+}
+
+# check_model() only rebuilds dead pointers, so continue_training() would otherwise train the caller's modules (#146)
+own_modules = function(model) {
+  model$net = model$net$clone(deep = TRUE)
+  model$loss = model$loss$clone(deep = TRUE)
+  model
+}
+
 # check if model is loaded and if current parameters are the desired ones
 check_model <- function(object) {
 
@@ -1385,9 +1465,8 @@ get_X_Y = function(formula, X, Y, data) {
 
     Specials = NULL
   } else if(!is.null(formula)) {
-    if(!is.null(data)) {
-      data <- data.frame(data)
-    }
+    # without data, the variables come from the formula's environment, as in lm(); everything downstream needs a data frame (#69)
+    data <- if(is.null(data)) stats::get_all_vars(formula) else data.frame(data)
     old_formula = formula
     fe = split_fe(formula)
     formula = fe$formula

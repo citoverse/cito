@@ -16,7 +16,7 @@ continue_training(model, ...)
   data = NULL,
   device = NULL,
   changed_params = NULL,
-  init_optimizer = TRUE,
+  init_optimizer = FALSE,
   X = NULL,
   Y = NULL,
   weights = NULL,
@@ -30,7 +30,7 @@ continue_training(model, ...)
   device = NULL,
   changed_params = NULL,
   parallel = FALSE,
-  init_optimizer = TRUE,
+  init_optimizer = FALSE,
   X = NULL,
   Y = NULL,
   ...
@@ -44,7 +44,7 @@ continue_training(model, ...)
   weights = NULL,
   device = NULL,
   changed_params = NULL,
-  init_optimizer = TRUE,
+  init_optimizer = FALSE,
   ...
 )
 
@@ -54,7 +54,7 @@ continue_training(model, ...)
   dataList = NULL,
   device = NULL,
   changed_params = NULL,
-  init_optimizer = TRUE,
+  init_optimizer = FALSE,
   weights = NULL,
   ...
 )
@@ -72,7 +72,7 @@ continue_training(model, ...)
 
 \item{changed_params}{list of arguments to change compared to original training setup, see \code{\link{dnn}} which parameter can be changed}
 
-\item{init_optimizer}{re-initialize optimizer or not}
+\item{init_optimizer}{if FALSE (default), the optimizer and learning rate scheduler continue from their state at the end of the previous training (learning rate, momentum, Adam moments). TRUE starts with a fresh optimizer and scheduler, as in cito <= 1.2. A fresh optimizer is also used, with a message, when \code{changed_params} changes \code{lr}, \code{optimizer} or \code{lr_scheduler}, when the previous training did not converge, or when the model stores no optimizer state}
 
 \item{X}{Predictor data. If not provided X from original training will be used}
 

@@ -363,19 +363,20 @@ predict.citocnn <- function(object,
   dl <- get_data_loader(newdata, batch_size = batchsize, shuffle = FALSE, from_folder = from_folder,
                         num_threads = nt)
 
-  pred <- NULL
+  # collected and bound once, rbind() per batch is quadratic in the number of batches (#132)
+  pred <- list()
   coro::loop(for(b in dl) {
-    if(is.null(pred)) pred <- torch::as_array(link(object$net(b[[1]]$to(device = device, non_blocking= TRUE), return_embeddings = return_embeddings))$to(device="cpu"))
-    else pred <- rbind(pred, torch::as_array(link(object$net(b[[1]]$to(device = device, non_blocking= TRUE), return_embeddings = return_embeddings))$to(device="cpu")))
+    pred[[length(pred) + 1]] <- torch::as_array(link(object$net(b[[1]]$to(device = device, non_blocking= TRUE), return_embeddings = return_embeddings))$to(device="cpu"))
   })
+  pred <- do.call(rbind, pred)
 
   if(!is.null(sample_names)) rownames(pred) <- sample_names
 
   if(!return_embeddings) {
     if(!is.null(object$loss$responses)) {
       colnames(pred) <- object$loss$responses
-      if(type == "class") pred <- factor(apply(pred, 1, function(x) object$loss$responses[which.max(x)]), levels = object$loss$responses)
     }
+    if(type == "class") pred <- class_prediction(object$loss, pred)
   }
 
   return(pred)

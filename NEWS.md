@@ -1,3 +1,31 @@
+# cito 1.3
+
+## Changed behaviour
+
+* `continue_training()` resumes the optimizer and the learning rate scheduler where the previous training stopped (learning rate, momentum buffers, Adam moments), and `init_optimizer = FALSE` is now the default. `init_optimizer = TRUE` restores the old behaviour of a fresh optimizer. A fresh optimizer is also used, with a message, when `changed_params` changes `lr`, `optimizer` or `lr_scheduler`, when the previous training did not converge, when a one-cycle schedule is exhausted, and for models fitted with cito <= 1.2. The optimizer state is stored in `model$optimizer_state` and survives `saveRDS()`; the live `model$optimizer` is no longer kept (#151, #95).
+* `continue_training()` on the original data continues early stopping and the best-epoch weights from the previous training instead of starting both afresh.
+* Bootstrapped models: `successfull` is TRUE only if every replicate converged. Replicates whose loss became NA or whose training was cancelled are left out of `predict()`, `summary()`, `PDP()`, `ALE()` and `conditionalEffects()`, with a warning every time that states on how many replicates the result is based; standard errors and p-values are then conditional on convergence. `coef()` returns all replicates, named `replicate_<i>`, and warns about the diverged ones (#145).
+* `predict(type = "class")` thresholds the probability at 0.5 for binomial, bernoulli and mvp, and stops for losses without classes (mse, mae, gaussian, poisson, nbinom) (#137).
+* The warning when training stops on a non-finite loss now also catches Inf, names the likely causes (unscaled predictors or response, a learning rate too high for the optimizer) and the columns with the largest sd or |mean| in the last batch. It has the class `cito_loss_na` (#154).
+
+## New features
+
+* `mmn(num_threads = )` as in `cnn()` (#131).
+* `raster_close()` and `cito_decoder_available()` are exported (#131).
+
+## Bug fixes
+
+* `continue_training()` no longer trains the input model in place (#146).
+* Parallel tuning and `config_optimizer()` / `config_lr_scheduler()` accept variables, not only literals; the tuned model's `call` is the user's call. With the X/Y interface, the tuning folds now subset the data (#152, #140, #82).
+* `config_lr_scheduler("one_cycle")` passed `last_epoch` and `final_div_factor` to torch in swapped positions.
+* Permutation importance passes the observation weights to the loss, scores multinomial, clogit and mvp jointly over their outputs, and scores every response of a multi-response model with its own loss parameter (#153, #94, #136).
+* Blocked bootstrap with blocks of unequal size failed, and the blocking variable was not aligned with the data after rows with NA were dropped (#138).
+* `PDP()` failed for models with `e()` (#139).
+* `conditionalEffects()` on bootstrapped models ignored `method`, `epsilon`, `subsample`, `batchsize` and `device` (#141).
+* `config_tuning(cancel = FALSE)` was ignored; `custom_parameters` were written into the environment of the custom loss function, often the global environment; `print()` of a bootstrap summary returned NULL elements (#142).
+* `predict()` collects the batches and binds them once instead of growing the result per batch (#132).
+* `dnn()` without `data` takes the variables from the formula's environment, e.g. `with(iris, dnn(Sepal.Length ~ Species))` (#69).
+
 # cito 1.2.1
 
 ## Bug fixes

@@ -30,7 +30,7 @@ tune = function(lower = NULL, upper = NULL, fixed = NULL, additional = NULL, val
 #' @param steps numeric, number of random tuning steps
 #' @param parallel numeric, number of parallel cores (tuning steps are parallelized)
 #' @param NGPU numeric, set if more than one GPU is available, tuning will be parallelized over CPU cores and GPUs, only works for NCPU > 1
-#' @param cancel CV/tuning for specific hyperparameter set if model cannot reduce loss below baseline after burnin or returns NA loss
+#' @param cancel if TRUE, the CV of a hyperparameter set is stopped and the set scored as Inf as soon as one fit is cancelled (loss not below the baseline after burnin, or NA loss). If FALSE, all folds are fitted and scored
 #' @param bootstrap_final bootstrap final model, if all models should be boostrapped it must be set globally via the bootstrap argument in the [dnn()] function
 #' @param bootstrap_parallel should the bootstrapping be parallelized or not
 #' @param blocking blocking variable, must be a factor
@@ -49,6 +49,7 @@ config_tuning = function(CV = 5, steps = 10, parallel = FALSE, NGPU = 1, cancel 
   out$steps = steps
   out$parallel = parallel
   out$NGPU = NGPU
+  out$cancel = cancel
   out$bootstrap = bootstrap_final
   out$bootstrap_parallel = bootstrap_parallel
   out$return_models = return_models
@@ -59,7 +60,7 @@ config_tuning = function(CV = 5, steps = 10, parallel = FALSE, NGPU = 1, cancel 
 
 # a NA loss is an expected outcome for some tuning steps, which are scored as failed instead
 muffle_na_loss = function(expr) {
-  withCallingHandlers(expr, warning = function(w) if(startsWith(conditionMessage(w), "Loss is NA")) invokeRestart("muffleWarning"))
+  withCallingHandlers(expr, cito_loss_na = function(w) invokeRestart("muffleWarning"))
 }
 
 #' @import tibble
@@ -134,7 +135,7 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
 
           if(return_models) tune_df$models[[i]] = list(m)
           #tune_df$train[i] = tune_df$train[i]+ rev(m$losses$train_l[complete.cases(m$losses$train_l)])[1]*nrow(m$data$X)
-          if(!m$successfull) {
+          if(!m$successfull && !isFALSE(tuning$cancel)) {
             tune_df$test[i] = Inf
             break
           } else {
@@ -212,7 +213,7 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
         if(return_models) tune_df$models[[i]] = list(m)
         tune_df$train[i] = tune_df$train[i]+ rev(m$losses$train_l[stats::complete.cases(m$losses$train_l)])[1]*nrow(m$data$X)
 
-        if(!m$successfull) {
+        if(!m$successfull && !isFALSE(tuning$cancel)) {
           tune_df$test[i] = Inf
           break
         } else {

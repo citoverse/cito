@@ -57,3 +57,212 @@ testthat::test_that("predict() on an mmn carries the sample names through", {
   # an input without names must not invent any
   testthat::expect_null(rownames(predict(m, newdata = list(img = unname(img), tab = unname(tab)))))
 })
+
+testthat::test_that("custom_parameters are not written into the loss function's environment (#142)", {
+  skip_if_no_torch()
+  env = new.env(parent = globalenv())
+  fl = function(pred, true) torch::torch_mean((pred - true)^2 / s^2, dim = 2)
+  environment(fl) = env
+  m = dnn(Sepal.Length ~ ., data = iris_s, loss = fl, custom_parameters = list(s = 1), epochs = 2L, verbose = FALSE, plot = FALSE)
+  testthat::expect_false(exists("s", envir = env, inherits = FALSE))
+  # the parameter is looked up per call, so the clone made by continue_training() trains its own copy
+  m2 = continue_training(m, epochs = 2L, verbose = FALSE)
+  testthat::expect_false(identical(coef(m)$loss_parameters, coef(m2)$loss_parameters))
+})
+
+testthat::test_that("continue_training() leaves the input model untouched (#146)", {
+  skip_if_no_torch()
+  set.seed(1)
+  torch::torch_manual_seed(1)
+  m = dnn(Sepal.Length ~ ., data = iris_s, loss = "gaussian", optimizer = "adam", epochs = 3L, verbose = FALSE, plot = FALSE)
+  net = lapply(m$net$state_dict(), torch::as_array)
+  loss = lapply(m$loss$state_dict(), torch::as_array)
+  m2 = continue_training(m, epochs = 3L, verbose = FALSE)
+  testthat::expect_equal(lapply(m$net$state_dict(), torch::as_array), net)
+  testthat::expect_equal(lapply(m$loss$state_dict(), torch::as_array), loss)
+  testthat::expect_false(isTRUE(all.equal(lapply(m2$loss$state_dict(), torch::as_array), loss)))
+})
+
+testthat::test_that("5 + 5 epochs with saveRDS() in between equal 10 epochs (#151, #95)", {
+  skip_if_no_torch()
+  fit = function(optimizer, lr_scheduler, split) {
+    set.seed(2)
+    torch::torch_manual_seed(2)
+    args = list(Sepal.Length ~ ., data = iris_s, optimizer = optimizer, lr = 0.05, lr_scheduler = lr_scheduler, shuffle = FALSE,
+                batchsize = 150L, validation = 0, ce = FALSE, verbose = FALSE, plot = FALSE)
+    if(!split) return(do.call(dnn, c(args, epochs = 10L)))
+    f = tempfile()
+    on.exit(unlink(f))
+    saveRDS(do.call(dnn, c(args, epochs = 5L)), f)
+    continue_training(readRDS(f), epochs = 5L)
+  }
+  configs = list(adam = list("adam", NULL),
+                 sgd_momentum = list(config_optimizer("sgd", momentum = 0.9), NULL),
+                 plateau = list("sgd", config_lr_scheduler("reduce_on_plateau", patience = 1, factor = 0.5, threshold = 0.5)))
+  for(cfg in names(configs)) {
+    full = fit(configs[[cfg]][[1]], configs[[cfg]][[2]], FALSE)
+    part = fit(configs[[cfg]][[1]], configs[[cfg]][[2]], TRUE)
+    testthat::expect_equal(part$losses$train_l, full$losses$train_l, tolerance = 1e-5, label = cfg)
+  }
+  # a changed learning rate cannot resume the old state, and says so
+  testthat::expect_message(continue_training(part, epochs = 1L, changed_params = list(lr = 0.01)), "re-initialized")
+})
+
+testthat::test_that("continue_training() carries early stopping on from the previous training", {
+  skip_if_no_torch()
+  fit = function(split) {
+    set.seed(5)
+    torch::torch_manual_seed(5)
+    df = data.frame(x1 = rnorm(200))
+    df$y = df$x1 + rnorm(200)
+    args = list(y ~ x1, data = df, optimizer = "adam", validation = 0.3, early_stopping = 3, shuffle = FALSE, ce = FALSE, verbose = FALSE, plot = FALSE)
+    if(!split) return(do.call(dnn, c(args, epochs = 60L)))
+    continue_training(do.call(dnn, c(args, epochs = 5L)), epochs = 55L)
+  }
+  full = fit(FALSE)
+  part = fit(TRUE)
+  testthat::expect_lt(sum(!is.na(full$losses$train_l)), 60)
+  testthat::expect_equal(sum(!is.na(part$losses$train_l)), sum(!is.na(full$losses$train_l)))
+  best = function(m) lapply(torch::torch_load(m$best_epoch_net_state_dict), torch::as_array)
+  testthat::expect_equal(best(part), best(full), tolerance = 1e-5)
+})
+
+testthat::test_that("config_optimizer() and config_lr_scheduler() accept variables (#140)", {
+  skip_if_no_torch()
+  f = function() {
+    mom = 0.9
+    k = 2
+    dnn(Sepal.Length ~ ., data = iris_s, optimizer = config_optimizer("sgd", momentum = mom),
+        lr_scheduler = config_lr_scheduler("step", step_size = k), epochs = 2L, verbose = FALSE, plot = FALSE)
+  }
+  m = f()
+  testthat::expect_equal(m$training_properties$optimizer$momentum, 0.9)
+  testthat::expect_equal(m$training_properties$lr_scheduler$step_size, 2)
+})
+
+testthat::test_that("parallel tuning resolves hyperparameters passed as variables (#152, #82)", {
+  skip_if_no_torch()
+  skip_on_cran()
+  skip_if_not_installed_version()
+  f = function() {
+    h = c(5L, 5L)
+    dnn(Sepal.Length ~ ., data = iris_s, epochs = 2, hidden = h, lr = tune(0.001, 0.1),
+        tuning = config_tuning(CV = 2, steps = 2, parallel = 2), verbose = FALSE, plot = FALSE)
+  }
+  m = suppressWarnings(f())
+  testthat::expect_s3_class(m, "citodnn")
+  testthat::expect_equal(as.character(m$call$hidden), "h")
+})
+
+testthat::test_that("diverged bootstrap replicates are left out with a warning (#145)", {
+  skip_if_no_torch()
+  set.seed(4)
+  torch::torch_manual_seed(4)
+  m = dnn(Sepal.Length ~ ., data = iris_s, epochs = 3L, bootstrap = 3L, verbose = FALSE, plot = FALSE)
+  m$models[[2]] = suppressWarnings(continue_training(m$models[[2]], epochs = 2L, changed_params = list(lr = 1e8), verbose = FALSE))
+  testthat::expect_equal(m$models[[2]]$successfull, 0)
+  testthat::expect_warning(p <- predict(m), "Based on 2 of 3 bootstrap models")
+  testthat::expect_false(anyNA(p))
+  testthat::expect_warning(s <- summary(m), "conditional on convergence")
+  testthat::expect_false(anyNA(s$ACE_coefmat[, 1]))
+  testthat::expect_warning(cf <- coef(m), "1 of 3")
+  testthat::expect_named(cf, paste0("replicate_", 1:3))
+  # the ensemble flag follows the replicates, also after continue_training()
+  m2 = suppressMessages(suppressWarnings(continue_training(m, epochs = 1L, changed_params = list(lr = 1e8))))
+  testthat::expect_false(m2$successfull)
+  testthat::expect_error(suppressWarnings(predict(m2)), "0 of 3")
+})
+
+testthat::test_that("a non-finite loss stops with a classed warning that names the unscaled column (#154)", {
+  skip_if_no_torch()
+  set.seed(6)
+  torch::torch_manual_seed(6)
+  df = data.frame(x1 = rnorm(100), big = rnorm(100, 5000, 1000))
+  df$y = df$x1 + rnorm(100)
+  w = testthat::capture_warning(dnn(y ~ x1 + big, data = df, lr = 0.5, epochs = 5L, verbose = FALSE, plot = FALSE))
+  testthat::expect_s3_class(w, "cito_loss_na")
+  testthat::expect_match(conditionMessage(w), "big (", fixed = TRUE)
+})
+
+testthat::test_that("permutation importance passes the weights and scores softmax losses jointly (#153, #136)", {
+  skip_if_no_torch()
+  set.seed(1)
+  torch::torch_manual_seed(1)
+  d = data.frame(x1 = rnorm(100), x2 = rnorm(100))
+  d$y = d$x1 + rnorm(100)
+  wl = function(pred, true, weights) weights * (pred - true)^2
+  m = dnn(y ~ x1 + x2, data = d, loss = wl, weights = rep(1, 100), epochs = 10L, verbose = FALSE, plot = FALSE)
+  imp = summary(m, importance = "permutation")$importance
+  testthat::expect_true(all(is.finite(imp$importance_1)))
+  testthat::expect_gt(imp$importance_1[1], imp$importance_1[2])
+  mm = dnn(Species ~ ., data = iris_s, loss = "multinomial", epochs = 10L, lr = 0.05, verbose = FALSE, plot = FALSE)
+  imp = summary(mm, importance = "permutation")$importance
+  testthat::expect_equal(ncol(imp), 2L)
+  testthat::expect_true(all(is.finite(imp$importance_1)))
+  testthat::expect_gt(max(imp$importance_1[3:4]), max(imp$importance_1[1:2]))
+})
+
+testthat::test_that("predict(type = 'class') thresholds binomial and refuses losses without classes (#137)", {
+  skip_if_no_torch()
+  set.seed(7)
+  torch::torch_manual_seed(7)
+  ib = iris_s[iris_s$Species != "setosa", ]
+  ib$Species = droplevels(ib$Species)
+  m = dnn(Species ~ ., data = ib, loss = "binomial", epochs = 20L, lr = 0.05, verbose = FALSE, plot = FALSE)
+  cl = predict(m, type = "class")
+  testthat::expect_equal(levels(cl), c("versicolor", "virginica"))
+  testthat::expect_equal(unname(as.character(cl)), unname(ifelse(predict(m, type = "response")[, 1] >= 0.5, "virginica", "versicolor")))
+  testthat::expect_error(predict(dnn(Sepal.Length ~ ., data = iris_s, epochs = 1L, verbose = FALSE, plot = FALSE), type = "class"), "classification")
+})
+
+testthat::test_that("blocked bootstrap works with blocks of unequal size and NA rows (#138)", {
+  skip_if_no_torch()
+  set.seed(8)
+  d = data.frame(x = rnorm(60), g = factor(rep(c("a", "b", "c"), c(10, 20, 30))))
+  d$y = d$x + rnorm(60)
+  d$x[3] = NA
+  m = dnn(y ~ x, data = d, epochs = 2L, bootstrap = 3L, bootstrap_blocking_variable = d$g, verbose = FALSE, plot = FALSE)
+  testthat::expect_length(m$models, 3L)
+  # the indices refer to the 59 rows left after the NA row was dropped
+  testthat::expect_true(all(sapply(m$models, function(r) max(r$data$indices)) <= 59))
+})
+
+testthat::test_that("PDP() works for models with e() (#139)", {
+  skip_if_no_torch()
+  set.seed(9)
+  d = data.frame(x = rnorm(60), g = factor(sample(letters[1:4], 60, TRUE)))
+  d$y = d$x + rnorm(60)
+  m = dnn(y ~ x + e(g), data = d, epochs = 2L, verbose = FALSE, plot = FALSE)
+  p = PDP(m, variable = "x", ice = TRUE, plot = FALSE)
+  testthat::expect_length(p, 1L)
+})
+
+testthat::test_that("conditionalEffects() passes method and epsilon to the bootstrap replicates (#141)", {
+  skip_if_no_torch()
+  set.seed(10)
+  torch::torch_manual_seed(10)
+  m = dnn(Sepal.Length ~ Petal.Length + Sepal.Width, data = iris_s, epochs = 5L, bootstrap = 2L, verbose = FALSE, plot = FALSE)
+  a = conditionalEffects(m)$mean[[1]]
+  b = conditionalEffects(m, method = "finite", epsilon = 5)$mean[[1]]
+  testthat::expect_gt(max(abs(diag(a) - diag(b)[rownames(a)])), 1e-3)
+})
+
+testthat::test_that("small leftovers: config_tuning(cancel), print of a bootstrap summary, mmn(num_threads), exports (#142, #131)", {
+  skip_if_no_torch()
+  testthat::expect_false(config_tuning(cancel = FALSE)$cancel)
+  set.seed(11)
+  m = dnn(Sepal.Length ~ Petal.Length, data = iris_s, epochs = 2L, bootstrap = 2L, verbose = FALSE, plot = FALSE)
+  out = NULL
+  utils::capture.output(out <- print(summary(m)))
+  testthat::expect_false(is.null(out$importance))
+  testthat::expect_false(is.null(out$ACE))
+  testthat::expect_true(all(c("raster_close", "cito_decoder_available") %in% getNamespaceExports("cito")))
+  testthat::expect_true("num_threads" %in% names(formals(mmn)))
+})
+
+testthat::test_that("dnn() without data finds the variables in the formula's environment (#69)", {
+  skip_if_no_torch()
+  m = with(iris_s, dnn(Sepal.Length ~ Species + Petal.Length, epochs = 2L, verbose = FALSE, plot = FALSE))
+  testthat::expect_s3_class(m, "citodnn")
+  testthat::expect_equal(nrow(predict(m)), 150L)
+})

@@ -30,7 +30,7 @@
 
 \item{newdata}{new data for predictions}
 
-\item{type}{type of predictions. The default is on the scale of the linear predictor, "response" is on the scale of the response, and "class" means that class predictions are returned (if it is a classification task)}
+\item{type}{type of predictions. The default is on the scale of the linear predictor, "response" is on the scale of the response, and "class" returns class predictions: the most probable class for cross-entropy, multinomial and clogit, and the response probability thresholded at 0.5 for binomial, bernoulli and mvp. Not available for losses without classes (mse, mae, gaussian, poisson, nbinom)}
 
 \item{device}{device on which network should be trained on.}
 

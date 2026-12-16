@@ -30,7 +30,8 @@ mmn(
   baseloss = NULL,
   device = c("cpu", "cuda", "mps"),
   plot = TRUE,
-  verbose = TRUE
+  verbose = TRUE,
+  num_threads = 4L
 )
 }
 \arguments{
@@ -83,6 +84,8 @@ mmn(
 \item{plot}{Whether to plot the training progress. Default is TRUE.}
 
 \item{verbose}{Whether to print detailed training progress. Default is TRUE.}
+
+\item{num_threads}{(integer) Number of threads the compiled image decoder uses per batch for folder inputs, and the number of reader threads for raster inputs from \code{\link{raster_patches}}. Default is 4.}
 }
 \value{
 An S3 object of class \code{"citommn"} is returned. It is a list containing everything there is to know about the model and its training process.
