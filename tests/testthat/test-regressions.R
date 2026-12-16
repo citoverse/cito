@@ -5,6 +5,7 @@ source("utils.R")
 library(cito)
 
 testthat::test_that("a fitted model does not carry the training data", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   saved_size = function(n) {
     X = array(runif(n*1*12*12), c(n, 1, 12, 12))
@@ -25,6 +26,7 @@ testthat::test_that("a fitted model does not carry the training data", {
 })
 
 testthat::test_that("a validation split still yields a usable loss curve", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(2)
   torch::torch_manual_seed(2)
@@ -42,6 +44,7 @@ testthat::test_that("a validation split still yields a usable loss curve", {
 })
 
 testthat::test_that("predict() on an mmn carries the sample names through", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(3)
   n = 40
@@ -59,6 +62,7 @@ testthat::test_that("predict() on an mmn carries the sample names through", {
 })
 
 testthat::test_that("custom_parameters are not written into the loss function's environment (#142)", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   env = new.env(parent = globalenv())
   fl = function(pred, true) torch::torch_mean((pred - true)^2 / s^2, dim = 2)
@@ -71,6 +75,7 @@ testthat::test_that("custom_parameters are not written into the loss function's 
 })
 
 testthat::test_that("continue_training() leaves the input model untouched (#146)", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(1)
   torch::torch_manual_seed(1)
@@ -84,6 +89,7 @@ testthat::test_that("continue_training() leaves the input model untouched (#146)
 })
 
 testthat::test_that("5 + 5 epochs with saveRDS() in between equal 10 epochs (#151, #95)", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   fit = function(optimizer, lr_scheduler, split) {
     set.seed(2)
@@ -109,6 +115,7 @@ testthat::test_that("5 + 5 epochs with saveRDS() in between equal 10 epochs (#15
 })
 
 testthat::test_that("continue_training() carries early stopping on from the previous training", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   fit = function(split) {
     set.seed(5)
@@ -128,6 +135,7 @@ testthat::test_that("continue_training() carries early stopping on from the prev
 })
 
 testthat::test_that("config_optimizer() and config_lr_scheduler() accept variables (#140)", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   f = function() {
     mom = 0.9
@@ -155,6 +163,7 @@ testthat::test_that("parallel tuning resolves hyperparameters passed as variable
 })
 
 testthat::test_that("diverged bootstrap replicates are left out with a warning (#145)", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(4)
   torch::torch_manual_seed(4)
@@ -174,6 +183,7 @@ testthat::test_that("diverged bootstrap replicates are left out with a warning (
 })
 
 testthat::test_that("a non-finite loss stops with a classed warning that names the unscaled column (#154)", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(6)
   torch::torch_manual_seed(6)
@@ -185,6 +195,7 @@ testthat::test_that("a non-finite loss stops with a classed warning that names t
 })
 
 testthat::test_that("permutation importance passes the weights and scores softmax losses jointly (#153, #136)", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(1)
   torch::torch_manual_seed(1)
@@ -203,6 +214,7 @@ testthat::test_that("permutation importance passes the weights and scores softma
 })
 
 testthat::test_that("predict(type = 'class') thresholds binomial and refuses losses without classes (#137)", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(7)
   torch::torch_manual_seed(7)
@@ -216,6 +228,7 @@ testthat::test_that("predict(type = 'class') thresholds binomial and refuses los
 })
 
 testthat::test_that("blocked bootstrap works with blocks of unequal size and NA rows (#138)", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(8)
   d = data.frame(x = rnorm(60), g = factor(rep(c("a", "b", "c"), c(10, 20, 30))))
@@ -223,11 +236,27 @@ testthat::test_that("blocked bootstrap works with blocks of unequal size and NA 
   d$x[3] = NA
   m = dnn(y ~ x, data = d, epochs = 2L, bootstrap = 3L, bootstrap_blocking_variable = d$g, verbose = FALSE, plot = FALSE)
   testthat::expect_length(m$models, 3L)
-  # the indices refer to the 59 rows left after the NA row was dropped
-  testthat::expect_true(all(sapply(m$models, function(r) max(r$data$indices)) <= 59))
+  # every replicate consists of three whole blocks of the 59 rows left after the NA row was dropped
+  g = d$g[-3]
+  for(r in m$models) {
+    blocks = table(g[r$data$indices]) / table(g)
+    testthat::expect_equal(as.vector(blocks), round(as.vector(blocks)))
+    testthat::expect_equal(sum(blocks), 3)
+  }
+})
+
+testthat::test_that("a named blocking variable works with the X/Y interface", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(8)
+  X = matrix(rnorm(120), 60, 2)
+  g = stats::setNames(factor(rep(c("a", "b", "c"), each = 20)), paste0("site", 1:60))
+  m = dnn(X = X, Y = X[, 1] + rnorm(60), epochs = 2L, bootstrap = 2L, bootstrap_blocking_variable = g, verbose = FALSE, plot = FALSE)
+  testthat::expect_equal(sapply(m$models, function(r) length(r$data$indices)), c(60L, 60L))
 })
 
 testthat::test_that("PDP() works for models with e() (#139)", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(9)
   d = data.frame(x = rnorm(60), g = factor(sample(letters[1:4], 60, TRUE)))
@@ -238,6 +267,7 @@ testthat::test_that("PDP() works for models with e() (#139)", {
 })
 
 testthat::test_that("conditionalEffects() passes method and epsilon to the bootstrap replicates (#141)", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(10)
   torch::torch_manual_seed(10)
@@ -248,6 +278,7 @@ testthat::test_that("conditionalEffects() passes method and epsilon to the boots
 })
 
 testthat::test_that("small leftovers: config_tuning(cancel), print of a bootstrap summary, mmn(num_threads), exports (#142, #131)", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   testthat::expect_false(config_tuning(cancel = FALSE)$cancel)
   set.seed(11)
@@ -261,8 +292,106 @@ testthat::test_that("small leftovers: config_tuning(cancel), print of a bootstra
 })
 
 testthat::test_that("dnn() without data finds the variables in the formula's environment (#69)", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   m = with(iris_s, dnn(Sepal.Length ~ Species + Petal.Length, epochs = 2L, verbose = FALSE, plot = FALSE))
   testthat::expect_s3_class(m, "citodnn")
   testthat::expect_equal(nrow(predict(m)), 150L)
+})
+
+testthat::test_that("continue_training() re-initializes a one-cycle schedule with fewer steps left than epochs", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(12)
+  torch::torch_manual_seed(12)
+  sched = config_lr_scheduler("one_cycle", max_lr = 0.01, total_steps = 7L)
+  m = dnn(Sepal.Length ~ ., data = iris_s, optimizer = "adam", lr_scheduler = sched, epochs = 5L, verbose = FALSE, plot = FALSE)
+  testthat::expect_no_message(continue_training(m, epochs = 2L))
+  testthat::expect_message(m2 <- continue_training(m, epochs = 3L), "fewer steps left")
+  testthat::expect_equal(sum(!is.na(m2$losses$train_l)), 8L)
+})
+
+testthat::test_that("continue_training() drops the live optimizer of a cito 1.2 object", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  m = dnn(Sepal.Length ~ ., data = iris_s, epochs = 2L, verbose = FALSE, plot = FALSE)
+  m$optimizer = "stale"
+  testthat::expect_false("optimizer" %in% names(continue_training(m, epochs = 1L)))
+})
+
+testthat::test_that("predict(type = 'class') refuses binomial models without stored class labels", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  ib = iris_s[iris_s$Species != "setosa", ]
+  ib$Species = droplevels(ib$Species)
+  m = dnn(Species ~ ., data = ib, loss = "binomial", epochs = 2L, verbose = FALSE, plot = FALSE)
+  # cito 1.2 stored only the control level, labelling the classes "0"/"1" would be wrong
+  m$loss$levels = NULL
+  testthat::expect_error(predict(m, type = "class"), "class labels")
+})
+
+testthat::test_that("tuning scores bootstrapped fits on their converged replicates and keeps the call", {
+  skip_if_no_torch()
+  skip_on_cran()
+  old = options(cito_test_fits = 0)
+  on.exit(options(old))
+  # every second fit is marked as not converged, i.e. one replicate per bootstrap
+  diverge = function() {
+    if(epoch == 1) {
+      k = getOption("cito_test_fits") + 1
+      options(cito_test_fits = k)
+      if(k %% 2 == 1) model$successfull <<- 0
+    }
+    NULL
+  }
+  set.seed(13)
+  utils::capture.output(m <- suppressWarnings(dnn(Sepal.Length ~ ., data = iris_s, epochs = 2L, lr = tune(0.01, 0.02), bootstrap = 2L, hooks = list(diverge),
+                                                  tuning = config_tuning(CV = 2, steps = 1, bootstrap_final = 2L), verbose = FALSE, plot = FALSE)))
+  testthat::expect_true(is.finite(m$tuning$test))
+  testthat::expect_s3_class(m, "citodnnBootstrap")
+  testthat::expect_equal(deparse(m$call$formula), "Sepal.Length ~ .")
+})
+
+testthat::test_that("the non-finite loss diagnosis finds the tabular input of an mmn", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(3)
+  torch::torch_manual_seed(3)
+  n = 40
+  sh = cito:::simulate_shapes(n = n, size = 12, channels = 3)
+  dat = list(Y = rnorm(n), img = sh$data, tab = cbind(runif(n), rnorm(n, 5000, 1000)))
+  w = testthat::capture_warning(mmn(Y ~ cnn(X = img, architecture = create_architecture(conv(4), maxPool(), linear(6))) + dnn(~., data = tab),
+                                    dataList = dat, epochs = 3L, lr = 0.5, verbose = FALSE, plot = FALSE))
+  testthat::expect_match(conditionMessage(w), "predictor 2 (", fixed = TRUE)
+})
+
+testthat::test_that("predict() of a bootstrapped model without newdata predicts the training data", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(14)
+  m = dnn(Sepal.Length ~ ., data = iris_s, epochs = 2L, bootstrap = 2L, verbose = FALSE, plot = FALSE)
+  testthat::expect_equal(predict(m), predict(m, newdata = iris_s))
+})
+
+testthat::test_that("e() arguments are evaluated in the formula's environment", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  d = data.frame(x = rnorm(60), g = factor(sample(letters[1:4], 60, TRUE)))
+  d$y = d$x + rnorm(60)
+  f = function() {
+    l = 0.5
+    dnn(y ~ x + e(g, lambda = l), data = d, epochs = 1L, verbose = FALSE, plot = FALSE)
+  }
+  testthat::expect_equal(f()$model_properties$embeddings$args[[1]]$lambda, 0.5)
+})
+
+testthat::test_that("the X/Y interface accepts a response with unnamed columns", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(15)
+  X = matrix(rnorm(120), 60, 2)
+  size = rep(10L, 60)
+  s = stats::rbinom(60, size, stats::plogis(X[, 1]))
+  m = dnn(X = X, Y = cbind(s, size - s), loss = "binomial", epochs = 2L, verbose = FALSE, plot = FALSE)
+  testthat::expect_equal(dim(predict(m)), c(60L, 1L))
 })

@@ -5,8 +5,8 @@
 #' @param dim integer, embedding dimension
 #' @param weights matrix, to use custom embedding matrices
 #' @param train logical, should the embeddings be trained or not
-#' @param lambda regularization strength on the embeddings
-#' @param alpha mix between L1 and L2 regularization
+#' @param lambda regularization strength on the embeddings, the global \code{lambda} of \code{dnn()} does not apply to them
+#' @param alpha mix between L1 (\code{alpha = 0}) and squared L2 (\code{alpha = 1}) regularization, see the Regularization section of \code{\link{dnn}}
 #'
 #' @details The e() structure must be used in the function interface. Although not document in the function signature, the first argument to the e() structure is the categorical variable that codes a group in the data, as in
 #'
@@ -32,7 +32,7 @@ e = function(dim = 1L, weights = NULL, train = TRUE, lambda = 0.0, alpha = 1.0) 
 #' Adds predictors with linear effects to the DNN in the formula interface: \code{dnn(Y ~ X1 + fe(Temp + I(Temp^2)))}.
 #'
 #' @param lambda regularization strength on the fixed effects (not tunable with \code{tune()})
-#' @param alpha mix between L1 (\code{alpha = 0}) and L2 (\code{alpha = 1}) regularization
+#' @param alpha mix between L1 (\code{alpha = 0}) and squared L2 (\code{alpha = 1}) regularization, see the Regularization section of \code{\link{dnn}}
 #'
 #' @details The first argument of \code{fe()}, not part of its signature, is the right-hand side of a formula, so
 #' \code{I()}, interactions and factors work as in \code{lm()} (factors with treatment contrasts; \code{0 +} or

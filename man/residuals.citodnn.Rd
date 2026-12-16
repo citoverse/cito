@@ -2,18 +2,77 @@
 % Please edit documentation in R/dnn.R
 \name{residuals.citodnn}
 \alias{residuals.citodnn}
-\title{Extract Model Residuals}
+\alias{fitted.citodnn}
+\alias{logLik.citodnn}
+\alias{simulate.citodnn}
+\alias{simulate.citodnnBootstrap}
+\title{Residuals, fitted values, log-likelihood and simulations of a dnn model}
 \usage{
-\method{residuals}{citodnn}(object, ...)
+\method{residuals}{citodnn}(object, type = c("response", "pearson"), ...)
+
+\method{fitted}{citodnn}(object, ...)
+
+\method{logLik}{citodnn}(object, ...)
+
+\method{simulate}{citodnn}(object, nsim = 1, seed = NULL, newdata = NULL, size = NULL, ...)
+
+\method{simulate}{citodnnBootstrap}(object, nsim = 1, seed = NULL, newdata = NULL, size = NULL, ...)
 }
 \arguments{
 \item{object}{a model created by \code{\link{dnn}}}
 
+\item{type}{"response" (observed minus fitted) or "pearson" (divided by the standard deviation of the response distribution)}
+
 \item{...}{no additional arguments implemented}
+
+\item{nsim}{number of simulations}
+
+\item{seed}{seed for the random number generator, passed to \code{set.seed()}}
+
+\item{newdata}{new data, the training data if NULL}
+
+\item{size}{number of trials per row of \code{newdata}, only for the binomial loss}
 }
 \value{
-residuals of training set
+\code{residuals()} and \code{fitted()}: a vector for one response, otherwise a matrix with one column per response.
+\code{logLik()}: an object of class "logLik". \code{simulate()}: an n x nsim matrix for one response, otherwise an n x responses x nsim array.
 }
 \description{
-Returns residuals of training set.
+Methods for the checks of a fitted model on its training data, e.g. with 'DHARMa'.
+}
+\details{
+\code{type = "response"} residuals (observed minus fitted, on the response scale) are available for every loss; for
+\code{"cross-entropy"} the observed classes are one-hot coded, for \code{"multinomial"} the counts are proportions. \code{simulate()}, \code{logLik()} and \code{type = "pearson"} require a loss that corresponds to a likelihood:
+\code{"gaussian"}, \code{"poisson"}, \code{"nbinom"}, \code{"bernoulli"} or \code{"binomial"}, with the standard deviation
+or dispersion fitted by the loss. For \code{"binomial"} the response, the fitted values and the simulations are proportions
+of successes, as in \code{glm()} with weights, and \code{simulate()} on \code{newdata} needs the number of trials per row in \code{size}.
+
+\code{residuals()}, \code{fitted()}, \code{logLik()} and \code{simulate()} without \code{newdata} use the training rows only; rows held out by \code{validation} are excluded.
+For bootstrapped models only \code{simulate()} is available.
+
+\code{logLik()} is the log-likelihood at the fitted network on the training data. Its degrees of freedom are \code{NA}: the number of weights of
+a network is not its effective number of parameters, so \code{AIC()} is not defined.
+
+\code{simulate()} on a bootstrapped model draws one replicate per simulation, so the simulations include the variation between the replicates.
+}
+\examples{
+\donttest{
+if(torch::torch_is_installed()){
+library(cito)
+
+set.seed(1)
+n = 300
+x = runif(n, -1, 1)
+d = data.frame(x = x, y = rpois(n, exp(1 + x)))
+m = dnn(y ~ x, data = d, loss = "poisson", epochs = 50L, verbose = FALSE)
+
+head(fitted(m))
+logLik(m)
+summary(residuals(m, type = "pearson"))
+
+# n x 250 matrix of simulated responses, e.g. for DHARMa::createDHARMa()
+sims = simulate(m, nsim = 250)
+dim(sims)
+}
+}
 }

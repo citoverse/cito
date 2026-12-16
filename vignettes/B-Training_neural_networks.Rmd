@@ -220,7 +220,7 @@ m = dnn(Presence~., data = df, lr = 0.03, epochs = 600L, loss = "bernoulli", val
 
 Early stopping = stop training when validation loss cannot be improved for x epochs (if there is no validation split, the training loss is used).
 
-lambda = 0.001 is the regularization strength and alpha = 0.2 means that 20% L1 and 80% L2 weighting.
+lambda = 0.001 is the regularization strength and alpha = 0.2 weights the penalty 80% L1 and 20% L2 (alpha = 0 is pure L1, alpha = 1 pure L2): `lambda * (0.8 * sum(abs(W)) + 0.2 * sum(W^2))`, where the L2 part is the squared norm (ridge), see the Regularization section of `?dnn`.
 
 
 ``` r

@@ -63,6 +63,9 @@ muffle_na_loss = function(expr) {
   withCallingHandlers(expr, cito_loss_na = function(w) invokeRestart("muffleWarning"))
 }
 
+# a bootstrapped fit fails only if no replicate converged, predict() uses the converged ones
+fit_failed = function(m) if(inherits(m, "citodnnBootstrap")) !any(replicate_converged(m$models)) else !m$successfull
+
 #' @import tibble
 tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tuning, Y_torch, loss, device) {
 
@@ -135,7 +138,7 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
 
           if(return_models) tune_df$models[[i]] = list(m)
           #tune_df$train[i] = tune_df$train[i]+ rev(m$losses$train_l[complete.cases(m$losses$train_l)])[1]*nrow(m$data$X)
-          if(!m$successfull && !isFALSE(tuning$cancel)) {
+          if(fit_failed(m) && !isFALSE(tuning$cancel)) {
             tune_df$test[i] = Inf
             break
           } else {
@@ -213,7 +216,7 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
         if(return_models) tune_df$models[[i]] = list(m)
         tune_df$train[i] = tune_df$train[i]+ rev(m$losses$train_l[stats::complete.cases(m$losses$train_l)])[1]*nrow(m$data$X)
 
-        if(!m$successfull && !isFALSE(tuning$cancel)) {
+        if(fit_failed(m) && !isFALSE(tuning$cancel)) {
           tune_df$test[i] = Inf
           break
         } else {

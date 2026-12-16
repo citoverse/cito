@@ -13,9 +13,9 @@ e(dim = 1L, weights = NULL, train = TRUE, lambda = 0, alpha = 1)
 
 \item{train}{logical, should the embeddings be trained or not}
 
-\item{lambda}{regularization strength on the embeddings}
+\item{lambda}{regularization strength on the embeddings, the global \code{lambda} of \code{dnn()} does not apply to them}
 
-\item{alpha}{mix between L1 and L2 regularization}
+\item{alpha}{mix between L1 (\code{alpha = 0}) and squared L2 (\code{alpha = 1}) regularization, see the Regularization section of \code{\link{dnn}}}
 }
 \value{
 A list with the settings of the embedding; it is only meaningful inside the formula of \code{\link{dnn}}.

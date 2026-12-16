@@ -524,7 +524,8 @@ ALE.citodnnBootstrap <- function(model,
       }
       ce = NULL
       if(analytical) {
-        ce = get_ce_for(model_indv, data = new_data)
+        # the effects stored on a replicate refer to its resampled rows, not to data
+        ce = get_ce_for(model_indv, data = if(is.null(new_data)) model$data$data else new_data)
         predictions = stats::predict(model_indv, data[ce$row_indices,,drop=FALSE], type = type,...)
       }
       p_ret <- sapply (variable,function(v){
@@ -565,7 +566,7 @@ ALE.citodnnBootstrap <- function(model,
       }
       ce = NULL
       if(analytical) {
-        ce = get_ce_for(model_indv, data = new_data)
+        ce = get_ce_for(model_indv, data = if(is.null(new_data)) model$data$data else new_data)
         predictions = stats::predict(model_indv, data[ce$row_indices,,drop=FALSE], type = type,...)
       }
       p_ret <- sapply (variable,function(v){
@@ -922,8 +923,7 @@ get_importance<- function(model,
     if(softmax) true = torch::torch_tensor(true, dtype = torch::torch_long())$squeeze(2)
     else true = torch::torch_tensor(true, dtype = torch::torch_float32())
 
-    # scored once on all outputs, so every response keeps its own loss parameter (#136), and the
-    # softmax losses get one joint score, a single column of them has no likelihood
+    # scored once on all outputs: each response keeps its loss parameter, softmax losses get one joint score (#136)
     joint = inherits(loss, c("cross-entropy loss", "multinomial loss", "conditional binomial loss", "multivariate probit loss"))
     score = function(pred) {
       pred = torch::torch_tensor(pred)

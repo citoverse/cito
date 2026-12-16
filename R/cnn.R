@@ -11,8 +11,8 @@
 #' @param optimizer The optimizer to be used. Options include "sgd", "adam", "adadelta", "adagrad", "rmsprop", "rprop", and "ignite_adam". See \code{\link{config_optimizer}} for further adjustments to the optimizer. Default is "sgd".
 #' @param lr Learning rate for the optimizer. Default is 0.01.
 #' @param lr_scheduler Learning rate scheduler. See \code{\link{config_lr_scheduler}} for creating a learning rate scheduler. Default is NULL.
-#' @param alpha Alpha value for L1/L2 regularization. Default is 0.5.
-#' @param lambda Lambda value for L1/L2 regularization. Default is 0.0.
+#' @param alpha mix of the elastic-net penalty between L1 (\code{alpha = 0}) and squared L2 (\code{alpha = 1}), applied in the optimizer step, see the Regularization section of \code{\link{dnn}}. Default is 0.5.
+#' @param lambda strength of the elastic-net penalty on the trainable weights (not the biases). Default is 0.0.
 #' @param validation Proportion of the data to be used for validation. Alternatively, a vector containing the indices of the validation samples can be provided. Default is 0.0.
 #' @param batchsize Batch size for training. If NULL, batchsize is 10% of the training data. Default is NULL.
 #' @param shuffle Whether to shuffle the data before each epoch. Default is TRUE.

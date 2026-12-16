@@ -14,8 +14,8 @@
 #' @param optimizer which optimizer used for training the network, for more adjustments to optimizer see \code{\link{config_optimizer}}
 #' @param lr learning rate given to optimizer
 #' @param lr_scheduler learning rate scheduler created with \code{\link{config_lr_scheduler}}
-#' @param alpha add L1/L2 regularization to training  \eqn{(1 - \alpha) * |weights| + \alpha ||weights||_2} will get added for each layer (the L2 part is the Euclidean norm, not its square). Must be between 0 and 1
-#' @param lambda strength of regularization: lambda penalty, \eqn{\lambda * (L1 + L2)} (see alpha)
+#' @param alpha mix of the elastic-net penalty between L1 (\code{alpha = 0}) and squared L2 (\code{alpha = 1}): \eqn{\lambda((1 - \alpha)\|W\|_1 + \alpha\|W\|_2^2)} for each weight matrix W. Must be between 0 and 1. See the Regularization section
+#' @param lambda strength of the elastic-net penalty on the weights of the network (not the biases, embeddings or fixed effects), see alpha
 #' @param validation percentage of data set that should be taken as validation set (chosen randomly). Alternatively, a vector containing the indices of the validation samples can be provided.
 #' @param batchsize number of samples that are used to calculate one learning rate step, default is 10% of the training data
 #' @param shuffle if TRUE, data in each batch gets reshuffled every epoch
@@ -135,6 +135,14 @@
 #' # Regularization
 #'
 #' Elastic Net regularization combines the strengths of L1 (Lasso) and L2 (Ridge) regularization. It introduces a penalty term that encourages sparse weight values while maintaining overall weight shrinkage. By controlling the sparsity of the learned model, Elastic Net regularization helps avoid overfitting while allowing for meaningful feature selection. We advise using elastic net (e.g. lambda = 0.001 and alpha = 0.2).
+#'
+#' The penalty \eqn{\lambda((1 - \alpha)\|W\|_1 + \alpha\|W\|_2^2)} is applied in the optimizer step, not added to the loss (the
+#' reported training loss is the data loss). The L2 part enters the gradient as \eqn{2\lambda\alpha W}. The L1 part is a proximal
+#' (soft-thresholding) step after each optimizer step, so weights become exactly zero; the threshold is \eqn{\lambda(1 - \alpha)} times the step the optimizer takes per unit of gradient
+#' (`lr` for `"sgd"`, `lr/(1 - momentum)` with momentum, the per-weight step of Adam for `"adam"`). For `"adadelta"`, `"adagrad"`, `"rmsprop"`, `"rprop"`, and
+#' `"ignite_adam"` the L1 part enters the gradient as a subgradient and gives no exact zeros. Biases and weights that are not trained (`e(train = FALSE)`, frozen
+#' transfer-learning layers) are never penalized; embeddings and fixed effects are penalized only by their own `e(lambda, alpha)` and `fe(lambda, alpha)`.
+#' A `weight_decay` set in \code{\link{config_optimizer}} is applied by torch on top of `lambda`. Before cito 1.3 the L2 part was the Euclidean norm of each weight matrix, not its square, and the embeddings in `dnn()` were penalized by `lambda` as well.
 #'
 #' Dropout regularization helps prevent overfitting by randomly disabling a portion of neurons during training. This technique encourages the network to learn more robust and generalized representations, as it prevents individual neurons from relying too heavily on specific input patterns. Dropout has been widely adopted as a simple yet effective regularization method in deep learning.
 #'
@@ -324,7 +332,8 @@ dnn <- function(formula = NULL,
   }
 
   # model.matrix() drops rows with NAs, the blocking variable has to follow them as the weights do
-  if(!is.null(bootstrap_blocking_variable) && !is.null(data)) names(bootstrap_blocking_variable) = rownames(data.frame(data))
+  block_by_name = !is.null(bootstrap_blocking_variable) && !is.null(data)
+  if(block_by_name) names(bootstrap_blocking_variable) = rownames(data.frame(data))
 
   tmp_data = get_X_Y(formula, X, Y, data)
   old_formula = tmp_data$old_formula
@@ -341,13 +350,13 @@ dnn <- function(formula = NULL,
   if(!is.null(weights)) {
     weights = weights[rownames(X),,drop=FALSE]
   }
-  if(!is.null(names(bootstrap_blocking_variable))) bootstrap_blocking_variable = unname(bootstrap_blocking_variable[rownames(X)])
+  if(block_by_name) bootstrap_blocking_variable = unname(bootstrap_blocking_variable[rownames(X)])
 
   if(!is.null(Z)) {
 
     Z_args = list()
     for(i in 1:length(tmp_data$Z_args)) {
-      Z_args = append(Z_args, eval(tmp_data$Z_args[[i]]))
+      Z_args = append(Z_args, eval(tmp_data$Z_args[[i]], list(e = e), environment(old_formula)))
     }
 
     embeddings = list(inputs = ncol(Z),
@@ -395,16 +404,15 @@ dnn <- function(formula = NULL,
   ### Hyperparameter tuning ###
   #TODO: Adjust for new loss objects
   if(length(tuner) != 0 ) {
-    # values, not the symbols of match.call(), which the tuning workers cannot resolve (#152).
-    # X and Y are already in data, which tuning_function() splits into the folds
+    # values, not the symbols of match.call(), which the tuning workers cannot resolve (#152)
     parameters = mget(names(formals()), environment())
     parameters[c("X", "Y")] = NULL
     parameters$device = device_old
     model = tuning_function(tuner, parameters, X, Y, Z, weights, data, old_formula, tuning, Y_torch, loss, device_old) # add Z....
-    if(inherits(model, "citodnn")) {
+    if(inherits(model, c("citodnn", "citodnnBootstrap"))) {
       terms = model$call$formula
       model$call = match.call()
-      model$call$formula = terms
+      if(!is.null(terms)) model$call$formula = terms
     }
     return(model)
   }
@@ -647,26 +655,118 @@ print.citodnnBootstrap <- function(x,...){
   return(invisible(x))
 }
 
-#' Extract Model Residuals
+#' Residuals, fitted values, log-likelihood and simulations of a dnn model
 #'
-#' Returns residuals of training set.
+#' Methods for the checks of a fitted model on its training data, e.g. with 'DHARMa'.
+#'
+#' @details \code{type = "response"} residuals (observed minus fitted, on the response scale) are available for every loss; for
+#' \code{"cross-entropy"} the observed classes are one-hot coded, for \code{"multinomial"} the counts are proportions. \code{simulate()}, \code{logLik()} and \code{type = "pearson"} require a loss that corresponds to a likelihood:
+#' \code{"gaussian"}, \code{"poisson"}, \code{"nbinom"}, \code{"bernoulli"} or \code{"binomial"}, with the standard deviation
+#' or dispersion fitted by the loss. For \code{"binomial"} the response, the fitted values and the simulations are proportions
+#' of successes, as in \code{glm()} with weights, and \code{simulate()} on \code{newdata} needs the number of trials per row in \code{size}.
+#'
+#' \code{residuals()}, \code{fitted()}, \code{logLik()} and \code{simulate()} without \code{newdata} use the training rows only; rows held out by \code{validation} are excluded.
+#' For bootstrapped models only \code{simulate()} is available.
+#'
+#' \code{logLik()} is the log-likelihood at the fitted network on the training data. Its degrees of freedom are \code{NA}: the number of weights of
+#' a network is not its effective number of parameters, so \code{AIC()} is not defined.
+#'
+#' \code{simulate()} on a bootstrapped model draws one replicate per simulation, so the simulations include the variation between the replicates.
 #'
 #' @param object a model created by \code{\link{dnn}}
+#' @param type "response" (observed minus fitted) or "pearson" (divided by the standard deviation of the response distribution)
+#' @param nsim number of simulations
+#' @param seed seed for the random number generator, passed to \code{set.seed()}
+#' @param newdata new data, the training data if NULL
+#' @param size number of trials per row of \code{newdata}, only for the binomial loss
 #' @param ... no additional arguments implemented
-#' @return residuals of training set
+#' @return \code{residuals()} and \code{fitted()}: a vector for one response, otherwise a matrix with one column per response.
+#' \code{logLik()}: an object of class "logLik". \code{simulate()}: an n x nsim matrix for one response, otherwise an n x responses x nsim array.
+#' @example /inst/examples/simulate.citodnn-example.R
 #' @export
-residuals.citodnn <- function(object,...){
-  object <- check_model(object)
-  out <- data.frame(
-    true = object$data$Y, #If Y is removed to reduce redundancy, infer Y here from data
-    pred = stats::predict(object, object$data$data)
-  )
-  return(out)
+residuals.citodnn <- function(object, type = c("response", "pearson"), ...){
+  type = match.arg(type)
+  mu = stats::fitted(object)
+  r = drop(observed(object)) - mu
+  if(type == "pearson") r = r / drop(sqrt(response_distribution(object$loss, mu, trials(object))$var))
+  r
 }
 
+# the training response on the scale of the fitted values: proportions for binomial and multinomial, one-hot for cross-entropy
+observed = function(object) {
+  y = object$data$Y[training_rows(object), , drop = FALSE]
+  if(inherits(object$loss, "cross-entropy loss")) return(diag(length(object$loss$responses))[y, , drop = FALSE])
+  if(inherits(object$loss, "binomial loss")) return(y[, 1] / rowSums(y))
+  if(inherits(object$loss, "multinomial loss")) return(y / rowSums(y))
+  y
+}
 
+#' @rdname residuals.citodnn
+#' @export
+fitted.citodnn = function(object, ...) {
+  drop(stats::predict(object, type = "response")[training_rows(object), , drop = FALSE])
+}
 
+training_rows = function(object) setdiff(seq_len(nrow(object$data$Y)), object$data$validation)
 
+#' @rdname residuals.citodnn
+#' @export
+logLik.citodnn = function(object, ...) {
+  object = check_model(object)
+  assert_likelihood(object$loss)
+  rows = training_rows(object)
+  pred = torch::torch_tensor(stats::predict(object, device = "cpu")[rows, , drop = FALSE])
+  nll = torch::with_no_grad(object$loss$forward(pred, torch::torch_tensor(object$data$Y[rows, , drop = FALSE]))$sum())
+  structure(-as.numeric(nll), df = NA_real_, nobs = length(rows), class = "logLik")
+}
+
+#' @export
+residuals.citodnnBootstrap = function(object, ...) stop_bootstrap("residuals")
+
+#' @export
+fitted.citodnnBootstrap = function(object, ...) stop_bootstrap("fitted")
+
+#' @export
+logLik.citodnnBootstrap = function(object, ...) stop_bootstrap("logLik")
+
+stop_bootstrap = function(what) {
+  stop(what, "() is not defined for a bootstrapped model, apply it to a replicate in object$models.", call. = FALSE)
+}
+
+#' @rdname residuals.citodnn
+#' @importFrom stats simulate
+#' @export
+simulate.citodnn = function(object, nsim = 1, seed = NULL, newdata = NULL, size = NULL, ...) {
+  if(!is.null(seed)) set.seed(seed)
+  mu = stats::predict(object, newdata, type = "response")
+  if(is.null(newdata)) {
+    mu = mu[training_rows(object), , drop = FALSE]
+    size = trials(object)
+  }
+  d = response_distribution(object$loss, mu, size)
+  simulations(replicate(nsim, d$r(), simplify = FALSE))
+}
+
+#' @rdname residuals.citodnn
+#' @export
+simulate.citodnnBootstrap = function(object, nsim = 1, seed = NULL, newdata = NULL, size = NULL, ...) {
+  if(!is.null(seed)) set.seed(seed)
+  if(is.null(newdata)) {
+    newdata = object$data$data
+    size = trials(object)
+  }
+  models = converged_models(object)
+  b = sample(length(models), nsim, replace = TRUE)
+  mu = lapply(models, function(m) stats::predict(m, newdata, type = "response"))
+  simulations(lapply(b, function(i) response_distribution(models[[i]]$loss, mu[[i]], size)$r()))
+}
+
+trials = function(object) if(inherits(object$loss, "binomial loss")) rowSums(object$data$Y[training_rows(object), , drop = FALSE])
+
+simulations = function(sims) {
+  if(ncol(sims[[1]]) == 1) return(do.call(cbind, sims))
+  abind::abind(sims, along = 3)
+}
 
 #' Summarize a Neural Network of class citodnn
 #'
@@ -686,13 +786,15 @@ residuals.citodnn <- function(object,...){
 #'
 #' The "ale" and "ce" importances are derived from the conditional effects and are therefore only defined for numerical features; categorical features are left out of the importance table (a message says which). Use \code{importance = "permutation"} to include them. For bootstrapped models, only "ce" and "permutation" are available.
 #'
+#' All importances are computed on the training data. The "ale" and "ce" importances are functionals of the fitted function at the training data, so they include what the network has overfitted, and a predictor without effect can receive a clearly non-zero importance. For bootstrapped models, \code{summary(object, importance = "permutation", out_of_bag = TRUE)} evaluates every replicate on the rows that are not in its bootstrap sample (not available for "ce" and for models fitted with weights). Its type I error rate has not been established yet, so it is not the default.
+#'
 #' @param object a model of class citodnn created by \code{\link{dnn}}
 #' @param n_permute number of permutations used to compute the permutation feature importance. Default is 10.
 #' @param importance method used to compute feature importance: "ale" (default) or "ce" (both derived from the conditional effects, numerical features only), or "permutation" (all features, computationally expensive). For bootstrapped models "ce" (default) or "permutation".
 #' @param device device used to calculate the feature importance and conditional effects
 #' @param adjust_se if TRUE, the standard errors of the importance are multiplied by 1/sqrt(3)
 #' @param type scale on which the average conditional effects are calculated ("response" or "link")
-#' @param ... additional arguments (currently not used)
+#' @param ... for bootstrapped models, \code{out_of_bag = TRUE} together with \code{importance = "permutation"}, see Details
 #' @return an object of class "summary.citodnn" containing the feature importance and average conditional effects
 #' @export
 summary.citodnn <- function(object,
@@ -991,8 +1093,12 @@ coef.citodnnBootstrap <- function(object, ...) {
 #' @param batchsize number of samples that are predicted at the same time
 #' @param reduce predictions from bootstrapped model are by default reduced (mean, optional median or none)
 #' @param return_embeddings Return embeddings instead of predictions
+#' @param interval "confidence" (bootstrapped models only) gives quantiles of the predictions of the bootstrap replicates; "prediction" gives an interval for a new observation and requires a loss that corresponds to a likelihood with a continuous or count response ("gaussian", "poisson" or "nbinom"). Without bootstrap, the prediction interval consists of the quantiles of the fitted response distribution and ignores the uncertainty of the network; with bootstrap, of draws pooled over the replicates. Intervals are on the response scale, \code{type} and \code{reduce} are then ignored
+#' @param level coverage of the interval
+#' @param nsim draws per bootstrap replicate for \code{interval = "prediction"}, by default so that there are at least 1000 draws in total. The pooled draws are held in memory at once, n x responses x (replicates x nsim) values
 #' @param ... additional arguments
-#' @return prediction matrix
+#' @return prediction matrix. With \code{interval}, a matrix with the columns fit, lwr and upr for one response, otherwise a list of three matrices fit, lwr and upr.
+#' The standard deviation or dispersion of the loss is fitted on the training data, so prediction intervals can be too narrow when the network overfits.
 #'
 #' @example /inst/examples/predict.citodnn-example.R
 #' @export
@@ -1002,7 +1108,13 @@ predict.citodnn <- function(object,
                             device = NULL,
                             batchsize = NULL,
                             return_embeddings = FALSE,
+                            interval = c("none", "confidence", "prediction"),
+                            level = 0.95,
                             ...) {
+
+  interval = match.arg(interval)
+  if(interval == "confidence") stop("Confidence intervals need a bootstrapped model, fit it with dnn(bootstrap = ).", call. = FALSE)
+  if(interval == "prediction") return(interval_prediction(list(object), newdata, interval, level, 1L, device, batchsize))
 
   checkmate::assert( checkmate::checkNull(newdata),
                      checkmate::checkMatrix(newdata),
@@ -1089,7 +1201,20 @@ predict.citodnnBootstrap <- function(object,
                                      type=c("link", "response", "class"),
                                      device = NULL,
                                      batchsize = NULL,
-                                     reduce = c("mean", "median", "none"),...) {
+                                     reduce = c("mean", "median", "none"),
+                                     interval = c("none", "confidence", "prediction"),
+                                     level = 0.95,
+                                     nsim = NULL, ...) {
+
+  # without newdata every replicate would predict its own resampled rows
+  if(is.null(newdata)) newdata = object$data$data
+  interval = match.arg(interval)
+  if(interval != "none") {
+    models = converged_models(object)
+    if(is.null(nsim)) nsim = ceiling(1000 / length(models))
+    if(interval == "confidence" && length(models) < 20) warning("Confidence interval from ", length(models), " converged replicates; its tail quantiles are unreliable with fewer than 20.", call. = FALSE)
+    return(interval_prediction(models, newdata, interval, level, nsim, device, batchsize))
+  }
 
   checkmate::assert( checkmate::checkNull(newdata),
                      checkmate::checkMatrix(newdata),
@@ -1110,6 +1235,36 @@ predict.citodnnBootstrap <- function(object,
 
   if(type == "class") return(class_prediction(object$models[[1]]$loss, aggregated))
   return(aggregated)
+}
+
+
+
+
+# exact quantiles for a single model, pooled draws over the replicates of a bootstrap (#156)
+interval_prediction = function(models, newdata, interval, level, nsim, device = NULL, batchsize = NULL) {
+  if(interval == "prediction" && !inherits(models[[1]]$loss, c("gaussian loss", "poisson loss", "negative binomial loss")))
+    stop("Prediction intervals require a loss that corresponds to a likelihood with a continuous or count response (gaussian, poisson or nbinom).", call. = FALSE)
+  p = c((1 - level) / 2, (1 + level) / 2)
+  mu = lapply(models, function(m) stats::predict(m, newdata, type = "response", device = device, batchsize = batchsize))
+  fit = Reduce(`+`, mu) / length(mu)
+  if(interval == "prediction" && length(models) == 1) {
+    d = response_distribution(models[[1]]$loss, mu[[1]])
+    return(interval_result(fit, d$q(p[1]), d$q(p[2])))
+  }
+  draws = if(interval == "confidence") mu else unlist(lapply(seq_along(models), function(i) {
+    d = response_distribution(models[[i]]$loss, mu[[i]])
+    replicate(nsim, d$r(), simplify = FALSE)
+  }), recursive = FALSE)
+  # type 1 returns observed counts; the default interpolates between them
+  discrete = interval == "prediction" && inherits(models[[1]]$loss, c("poisson loss", "negative binomial loss"))
+  q = apply(abind::abind(draws, along = 3), 1:2, stats::quantile, probs = p, names = FALSE, type = if(discrete) 1 else 7)
+  interval_result(fit, matrix(q[1, , ], nrow(fit)), matrix(q[2, , ], nrow(fit)))
+}
+
+interval_result = function(fit, lwr, upr) {
+  if(ncol(fit) == 1) return(cbind(fit = fit[, 1], lwr = lwr[, 1], upr = upr[, 1]))
+  dimnames(lwr) = dimnames(upr) = dimnames(fit)
+  list(fit = fit, lwr = lwr, upr = upr)
 }
 
 
