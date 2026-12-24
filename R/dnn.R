@@ -683,6 +683,7 @@ print.citodnnBootstrap <- function(x,...){
 #' @export
 residuals.citodnn <- function(object, type = c("response", "pearson"), ...){
   type = match.arg(type)
+  object = check_model(object)
   mu = stats::fitted(object)
   r = drop(observed(object)) - mu
   if(type == "pearson") r = r / drop(sqrt(response_distribution(object$loss, mu, trials(object))$var))
@@ -701,6 +702,7 @@ observed = function(object) {
 #' @rdname residuals.citodnn
 #' @export
 fitted.citodnn = function(object, ...) {
+  object = check_model(object)
   drop(stats::predict(object, type = "response")[training_rows(object), , drop = FALSE])
 }
 
@@ -735,6 +737,7 @@ stop_bootstrap = function(what) {
 #' @export
 simulate.citodnn = function(object, nsim = 1, seed = NULL, newdata = NULL, size = NULL, ...) {
   if(!is.null(seed)) set.seed(seed)
+  object = check_model(object)
   mu = stats::predict(object, newdata, type = "response")
   if(is.null(newdata)) {
     mu = mu[training_rows(object), , drop = FALSE]

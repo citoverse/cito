@@ -181,7 +181,8 @@ continue_training.citodnnBootstrap <- function(model,
   # all replicates were continued on the same new data, the ensemble has to report it too
   if(!is.null(data) | !is.null(X)) {
     new = model$models[[1]]$data
-    new = new[setdiff(names(new), c("indices", "original"))]
+    new = new[setdiff(names(new), c("indices", "original", "source"))]
+    model$data$weights = NULL # the old weights do not belong to the new data
     model$data[names(new)] = new
     model$models = lapply(model$models, slim_replicate, indices = seq_len(nrow(model$data$X)), source = data_source(model$data))
   } else {
