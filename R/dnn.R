@@ -316,24 +316,13 @@ dnn <- function(formula = NULL,
   device <- check_device(device)
 
 
-  if(!is.null(weights)) {
+  # model.matrix() drops rows with NAs, weights and the blocking variable follow them by the row names of the data in get_X_Y()
+  if(!is.null(weights) || !is.null(bootstrap_blocking_variable)) {
+    row_names = rownames(if(!is.null(data)) data.frame(data) else if(is.null(X)) stats::get_all_vars(formula) else if(is.null(Y)) data.frame(X) else cbind(data.frame(Y), data.frame(X)))
     if(is.vector(weights)) weights = matrix(weights, ncol = 1L)
-
-    if(!is.null(data) ) {
-      if(!is.null(rownames(data))) {
-        rownames(weights) = rownames(data)
-      } else {
-        rownames(weights) = 1:nrow(weights)
-      }
-    } else if(!is.null(X) && !is.null(Y)) {
-      # the row names get_X_Y() gives the X/Y interface, which weights are matched by
-      rownames(weights) = rownames(cbind(data.frame(Y), data.frame(X)))
-    }
+    if(!is.null(weights)) rownames(weights) = row_names
+    if(!is.null(bootstrap_blocking_variable)) names(bootstrap_blocking_variable) = row_names
   }
-
-  # model.matrix() drops rows with NAs, the blocking variable has to follow them as the weights do
-  block_by_name = !is.null(bootstrap_blocking_variable) && !is.null(data)
-  if(block_by_name) names(bootstrap_blocking_variable) = rownames(data.frame(data))
 
   tmp_data = get_X_Y(formula, X, Y, data)
   old_formula = tmp_data$old_formula
@@ -350,7 +339,7 @@ dnn <- function(formula = NULL,
   if(!is.null(weights)) {
     weights = weights[rownames(X),,drop=FALSE]
   }
-  if(block_by_name) bootstrap_blocking_variable = unname(bootstrap_blocking_variable[rownames(X)])
+  if(!is.null(bootstrap_blocking_variable)) bootstrap_blocking_variable = unname(bootstrap_blocking_variable[rownames(X)])
 
   if(!is.null(Z)) {
 

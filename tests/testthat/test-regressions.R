@@ -483,3 +483,29 @@ testthat::test_that("continue_training() of a weighted bootstrap on new data dro
   testthat::expect_null(m2$models[[1]]$data$source$data$weights)
   testthat::expect_false(continue_training(m2, epochs = 1L)$models[[1]]$training_properties$has_weights)
 })
+
+testthat::test_that("blocks and weights follow the rows left after NAs are dropped, for every interface", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(20)
+  torch::torch_manual_seed(20L)
+  x = rnorm(60)
+  y = x + rnorm(60)
+  x[3] = NA
+  d = data.frame(x = x, y = y)
+  g = factor(rep(c("a", "b", "c"), each = 20))
+  w = 1:60
+  # w is only carried along, so the loss does not have to use it
+  mse = function(pred, true, weights = NULL) (pred - true)^2
+  fit = function(...) dnn(..., loss = mse, weights = w, epochs = 1L, bootstrap = 5L, bootstrap_blocking_variable = g, verbose = FALSE, plot = FALSE)
+  for(m in list(fit(y ~ x, data = d), fit(X = d["x"], Y = y), fit(y ~ x))) {
+    testthat::expect_equal(as.vector(m$data$weights), w[-3])
+    for(r in m$models) {
+      blocks = table(g[-3][r$data$indices]) / table(g[-3])
+      testthat::expect_equal(as.vector(blocks), round(as.vector(blocks)))
+    }
+    testthat::expect_true(all(is.finite(predict(m, newdata = data.frame(x = 1:2)))))
+  }
+  # an architecture for mmn(), without Y
+  testthat::expect_error(dnn(X = d["x"], bootstrap_blocking_variable = g), NA)
+})
