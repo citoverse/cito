@@ -158,7 +158,28 @@
 #'
 #' `metrics` adds performance metrics to the loss, computed once per epoch on the validation set from the predictions of the validation loop (no extra forward pass), or on the training minibatches of the epoch if there is no validation set. `metrics_train = TRUE` adds them for the training data as well; these come from the minibatch outputs during the epoch, with dropout active and weights that change within the epoch, so they are approximate. Early stopping, the best epoch and hyperparameter tuning still use the loss.
 #'
-#' Built-in metrics, by loss: `"auc"` (rank-based, NA if a response has only one class in the scored set), `"logloss"` and `"tjur"` (Tjur's R2) for bernoulli, binomial and mvp; `"accuracy"` for cross-entropy, multinomial and clogit (most probable class) and for bernoulli and binomial (threshold 0.5); `"rmse"` and `"r2"` for mse, mae and gaussian; `"rmse"` and `"spearman"` for poisson and nbinom. A built-in that does not fit the loss is an error. A custom metric is a named function `function(pred, true)`: `pred` are the predictions on the response scale (n x outputs matrix), `true` the response as the loss formats it (e.g. class indices for cross-entropy, successes and failures for binomial), NA where the response is not observed. It returns one value, or one per response. Metrics are unweighted. With the response as input (`masking`), the metrics are computed on the hidden cells only, as the loss: a response shown to the network would make them optimistic. Responses that are not inputs count wherever they are observed.
+#' Built-in metrics and the losses they are available for:
+#'
+#' | Loss | Built-in metrics |
+#' | :--- | :--- |
+#' | bernoulli, binomial | `"auc"`, `"logloss"`, `"tjur"`, `"accuracy"` |
+#' | mvp | `"auc"`, `"logloss"`, `"tjur"` |
+#' | cross-entropy, multinomial, clogit | `"accuracy"` |
+#' | mse, mae, gaussian | `"rmse"`, `"r2"` |
+#' | poisson, nbinom | `"rmse"`, `"spearman"` |
+#' | custom loss | custom metrics only |
+#'
+#' | Metric | Definition |
+#' | :--- | :--- |
+#' | `"auc"` | area under the ROC curve, rank-based; NA if a response has only one class in the scored set |
+#' | `"logloss"` | binary cross-entropy of the predicted probability and the observed 0/1 outcome (for binomial, the observed proportion of successes) |
+#' | `"tjur"` | Tjur's R2: mean predicted probability of the presences minus that of the absences (observed proportion \eqn{\ge} 0.5 counts as presence); NA with one class |
+#' | `"accuracy"` | share of correct classes: the most probable class for cross-entropy, multinomial and clogit, a threshold of 0.5 on prediction and observed proportion for bernoulli and binomial |
+#' | `"rmse"` | root mean squared error on the response scale |
+#' | `"r2"` | \eqn{1 - \sum(y - \hat{y})^2 / \sum(y - \bar{y})^2} |
+#' | `"spearman"` | Spearman rank correlation of observed and predicted counts |
+#'
+#' A built-in that does not fit the loss is an error. A custom metric is a named function `function(pred, true)`: `pred` are the predictions on the response scale (n x outputs matrix), `true` the response as the loss formats it (e.g. class indices for cross-entropy, successes and failures for binomial), NA where the response is not observed. It returns one value, or one per response. Metrics are unweighted. With the response as input (`masking`), the metrics are computed on the hidden cells only, as the loss: a response shown to the network would make them optimistic. Responses that are not inputs count wherever they are observed.
 #'
 #' The values are stored in `fit$metrics`, a data.frame with the columns epoch, set ("train" or "valid"), metric, response and value; with several responses there is one row per response and one with response "mean" (mean over responses), which is printed and plotted as a second panel of the training plot. \code{\link{continue_training}} appends to it.
 #'

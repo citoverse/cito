@@ -259,7 +259,28 @@ Overfitting means that the model fits the training data well, but generalizes po
 \section{Metrics}{
 \code{metrics} adds performance metrics to the loss, computed once per epoch on the validation set from the predictions of the validation loop (no extra forward pass), or on the training minibatches of the epoch if there is no validation set. \code{metrics_train = TRUE} adds them for the training data as well; these come from the minibatch outputs during the epoch, with dropout active and weights that change within the epoch, so they are approximate. Early stopping, the best epoch and hyperparameter tuning still use the loss.
 
-Built-in metrics, by loss: \code{"auc"} (rank-based, NA if a response has only one class in the scored set), \code{"logloss"} and \code{"tjur"} (Tjur's R2) for bernoulli, binomial and mvp; \code{"accuracy"} for cross-entropy, multinomial and clogit (most probable class) and for bernoulli and binomial (threshold 0.5); \code{"rmse"} and \code{"r2"} for mse, mae and gaussian; \code{"rmse"} and \code{"spearman"} for poisson and nbinom. A built-in that does not fit the loss is an error. A custom metric is a named function \verb{function(pred, true)}: \code{pred} are the predictions on the response scale (n x outputs matrix), \code{true} the response as the loss formats it (e.g. class indices for cross-entropy, successes and failures for binomial), NA where the response is not observed. It returns one value, or one per response. Metrics are unweighted. With the response as input (\code{masking}), the metrics are computed on the hidden cells only, as the loss: a response shown to the network would make them optimistic. Responses that are not inputs count wherever they are observed.
+Built-in metrics and the losses they are available for:\tabular{ll}{
+   Loss \tab Built-in metrics \cr
+   bernoulli, binomial \tab \code{"auc"}, \code{"logloss"}, \code{"tjur"}, \code{"accuracy"} \cr
+   mvp \tab \code{"auc"}, \code{"logloss"}, \code{"tjur"} \cr
+   cross-entropy, multinomial, clogit \tab \code{"accuracy"} \cr
+   mse, mae, gaussian \tab \code{"rmse"}, \code{"r2"} \cr
+   poisson, nbinom \tab \code{"rmse"}, \code{"spearman"} \cr
+   custom loss \tab custom metrics only \cr
+}
+\tabular{ll}{
+   Metric \tab Definition \cr
+   \code{"auc"} \tab area under the ROC curve, rank-based; NA if a response has only one class in the scored set \cr
+   \code{"logloss"} \tab binary cross-entropy of the predicted probability and the observed 0/1 outcome (for binomial, the observed proportion of successes) \cr
+   \code{"tjur"} \tab Tjur's R2: mean predicted probability of the presences minus that of the absences (observed proportion \eqn{\ge} 0.5 counts as presence); NA with one class \cr
+   \code{"accuracy"} \tab share of correct classes: the most probable class for cross-entropy, multinomial and clogit, a threshold of 0.5 on prediction and observed proportion for bernoulli and binomial \cr
+   \code{"rmse"} \tab root mean squared error on the response scale \cr
+   \code{"r2"} \tab \eqn{1 - \sum(y - \hat{y})^2 / \sum(y - \bar{y})^2} \cr
+   \code{"spearman"} \tab Spearman rank correlation of observed and predicted counts \cr
+}
+
+
+A built-in that does not fit the loss is an error. A custom metric is a named function \verb{function(pred, true)}: \code{pred} are the predictions on the response scale (n x outputs matrix), \code{true} the response as the loss formats it (e.g. class indices for cross-entropy, successes and failures for binomial), NA where the response is not observed. It returns one value, or one per response. Metrics are unweighted. With the response as input (\code{masking}), the metrics are computed on the hidden cells only, as the loss: a response shown to the network would make them optimistic. Responses that are not inputs count wherever they are observed.
 
 The values are stored in \code{fit$metrics}, a data.frame with the columns epoch, set ("train" or "valid"), metric, response and value; with several responses there is one row per response and one with response "mean" (mean over responses), which is printed and plotted as a second panel of the training plot. \code{\link{continue_training}} appends to it.
 
