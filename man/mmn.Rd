@@ -52,7 +52,7 @@ mmn(
 
 \item{fusion_dropout}{The dropout rate(s) to apply to each hidden layer in the fusion network. This can be a single numeric value (between 0 and 1) to apply the same dropout rate to all hidden layers, or a numeric vector of length \code{length(fusion_hidden)} to set different dropout rates for each layer individually. The dropout rate is not applied to the output layer.}
 
-\item{loss}{The loss function to be used. Options include "mse", "mae", "cross-entropy", "bernoulli", "gaussian", "binomial", "poisson", "nbinom", "mvp", "multinomial", and "clogit". You can also specify your own loss function. See Details for more information. Default is "mse".}
+\item{loss}{The loss function to be used. Options include "mse", "mae", "cross-entropy", "bernoulli", "gaussian", "binomial", "poisson", "nbinom", "mvp", "multinomial", and "clogit". You can also give a custom loss, a function \code{function(pred, true)} or an \code{\link[torch]{nn_module}} with an inverse link, see the section on custom losses in \code{\link{dnn}}. Default is "mse".}
 
 \item{custom_parameters}{Parameters for the custom loss function. See the vignette for an example. Default is NULL.}
 

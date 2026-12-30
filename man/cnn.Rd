@@ -46,7 +46,7 @@ cnn(
 
 \item{custom}{custom network architecture, replaces the architecture argument. Either an \code{\link[torch]{nn_module}} generator, an instantiated nn_module, or a list(module = generator, args = list(...), output_dim = integer). If the initialize method has arguments named input or output, they are filled in automatically (input = input shape, e.g. c(channels, height, width), output = output dimension expected by the loss). The forward method receives a float tensor of shape (batch, input_shape) and must return a tensor of shape (batch, output). See \code{\link{dnn}} for details}
 
-\item{loss}{The loss function to be used. Options include "mse", "mae", "cross-entropy", "bernoulli", "gaussian", "binomial", "poisson", "nbinom", "mvp", "multinomial", and "clogit". You can also specify your own loss function. See Details for more information. Default is "mse".}
+\item{loss}{The loss function to be used. Options include "mse", "mae", "cross-entropy", "bernoulli", "gaussian", "binomial", "poisson", "nbinom", "mvp", "multinomial", and "clogit". You can also give a custom loss, a function \code{function(pred, true)} or an \code{\link[torch]{nn_module}} with an inverse link, see the section on custom losses in \code{\link{dnn}}. Default is "mse".}
 
 \item{custom_parameters}{Parameters for the custom loss function. See the vignette for an example. Default is NULL.}
 

@@ -9,7 +9,7 @@
 #' @param bias whether use biases in the layers, can be of length one, or a vector (number of hidden layers + 1 (last layer)) of logicals for each layer.
 #' @param dropout dropout rate, probability of a node getting left out during training (see \code{\link[torch]{nn_dropout}})
 #' @param custom custom network architecture, replaces the default MLP that is built from hidden, activation, bias, and dropout (these are ignored if custom is provided). Either an \code{\link[torch]{nn_module}} generator, an instantiated nn_module, or a list(module = generator, args = list(...), output_dim = integer). See details
-#' @param loss loss after which network should be optimized. Can also be distribution from the stats package or own function, see details
+#' @param loss loss after which network should be optimized: a name from the table in the section on loss functions, a family from the stats package, or a custom loss, either a function \code{function(pred, true)} or a \code{\link[torch]{nn_module}} with an inverse link, see the section on custom losses
 #' @param custom_parameters List of parameters/variables to be optimized. Can be used in a custom loss function. See Vignette for example.
 #' @param optimizer which optimizer used for training the network, for more adjustments to optimizer see \code{\link{config_optimizer}}
 #' @param lr learning rate given to optimizer
@@ -82,6 +82,17 @@
 #' | mvp | multivariate probit model | joint species distribution model, multi species (presence absence); `predict(type = "response")` returns the marginal occurrence probability, with the latent factors integrated out | `integer` (0/1 only) matrix/data.frame with \eqn{\ge}2 columns; vectors/factors not accepted |
 #' | multinomial | Multinomial likelihood | step selection in animal movement models | `factor`/`character` (vector or 1-column matrix/data.frame), or `integer` matrix/data.frame with \eqn{\ge}2 columns |
 #' | clogit | conditional binomial | step selection in animal movement models | `factor`/`character` (vector or 1-column matrix/data.frame), or `integer` matrix/data.frame with \eqn{\ge}2 columns |
+#'
+#' # Custom losses
+#'
+#' A custom loss is the negative log-likelihood (or any other loss) per observation, computed from the network output \code{pred} (the link scale, as for the built-in losses) and the response \code{true}. It can be given in two forms:
+#'
+#' | Form | Example | Inverse link for \code{predict(type = "response")} |
+#' | :--- | :--- | :--- |
+#' | function | `function(pred, true) (pred - true)^2` | none: \code{type = "response"} returns the link scale, with a warning |
+#' | \code{\link[torch]{nn_module}} | `nn_module(forward = function(pred, true) ..., invlink = function(x) torch_sigmoid(x))` | the module's \code{invlink()} |
+#'
+#' The module is given as generator or instance (an instance is copied, so the original is not trained). Its \code{forward(pred, true)} returns the loss, \code{invlink(x)} maps the link scale to the response scale and is used by \code{predict(type = "response")} and the xAI methods, and the optional \code{link(x)} is its inverse, used for the baseline loss of an intercept-only model (without it, the response means are taken as link values). Parameters of the module (\code{nn_parameter()}) are trained together with the network, so a module replaces \code{custom_parameters}; they are stored in \code{fit$loss$module}. A \code{weights} argument of \code{forward()} receives the observation weights, as for a function. See the examples.
 #'
 #' # Missing values
 #'
@@ -1281,7 +1292,7 @@ predict.citodnn <- function(object,
 
   # embeddings are hidden-layer activations, to which no inverse link applies
   if(type %in% c("response", "class") && !return_embeddings) {
-    link <- object$loss$invlink
+    link <- response_invlink(object$loss)
   }else{
     link = function(a) a
   }
@@ -1401,7 +1412,7 @@ predict.citodnnBootstrap <- function(object,
 
   # a factor per replicate cannot be aggregated, so for type = "class" the replicates are
   # averaged on the response scale and the class is taken from the aggregate
-  predictions = lapply(converged_models(object), function(m) stats::predict(m, newdata = newdata, type = if(type == "class") "response" else type, device = device, batchsize = batchsize, Y = Y))
+  predictions = once_identity_invlink(lapply(converged_models(object), function(m) stats::predict(m, newdata = newdata, type = if(type == "class") "response" else type, device = device, batchsize = batchsize, Y = Y)))
   predictions = abind::abind(predictions, along = 0L)
 
   if(reduce == "none") return(predictions)
@@ -1420,7 +1431,7 @@ interval_prediction = function(models, newdata, interval, level, nsim, device = 
   if(interval == "prediction" && !inherits(cell_loss(models[[1]]$loss), c("gaussian loss", "poisson loss", "negative binomial loss")))
     stop("Prediction intervals require a loss that corresponds to a likelihood with a continuous or count response (gaussian, poisson or nbinom).", call. = FALSE)
   p = c((1 - level) / 2, (1 + level) / 2)
-  mu = lapply(models, function(m) stats::predict(m, newdata, type = "response", device = device, batchsize = batchsize))
+  mu = once_identity_invlink(lapply(models, function(m) stats::predict(m, newdata, type = "response", device = device, batchsize = batchsize)))
   fit = Reduce(`+`, mu) / length(mu)
   if(interval == "prediction" && length(models) == 1) {
     d = response_distribution(models[[1]]$loss, mu[[1]])

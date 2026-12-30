@@ -61,7 +61,7 @@ dnn(
 
 \item{custom}{custom network architecture, replaces the default MLP that is built from hidden, activation, bias, and dropout (these are ignored if custom is provided). Either an \code{\link[torch]{nn_module}} generator, an instantiated nn_module, or a list(module = generator, args = list(...), output_dim = integer). See details}
 
-\item{loss}{loss after which network should be optimized. Can also be distribution from the stats package or own function, see details}
+\item{loss}{loss after which network should be optimized: a name from the table in the section on loss functions, a family from the stats package, or a custom loss, either a function \code{function(pred, true)} or a \code{\link[torch]{nn_module}} with an inverse link, see the section on custom losses}
 
 \item{custom_parameters}{List of parameters/variables to be optimized. Can be used in a custom loss function. See Vignette for example.}
 
@@ -184,6 +184,17 @@ We support loss functions and likelihoods for different tasks:\tabular{llll}{
    multinomial \tab Multinomial likelihood \tab step selection in animal movement models \tab \code{factor}/\code{character} (vector or 1-column matrix/data.frame), or \code{integer} matrix/data.frame with \eqn{\ge}2 columns \cr
    clogit \tab conditional binomial \tab step selection in animal movement models \tab \code{factor}/\code{character} (vector or 1-column matrix/data.frame), or \code{integer} matrix/data.frame with \eqn{\ge}2 columns \cr
 }
+}
+
+\section{Custom losses}{
+A custom loss is the negative log-likelihood (or any other loss) per observation, computed from the network output \code{pred} (the link scale, as for the built-in losses) and the response \code{true}. It can be given in two forms:\tabular{lll}{
+   Form \tab Example \tab Inverse link for \code{predict(type = "response")} \cr
+   function \tab \code{function(pred, true) (pred - true)^2} \tab none: \code{type = "response"} returns the link scale, with a warning \cr
+   \code{\link[torch]{nn_module}} \tab \code{nn_module(forward = function(pred, true) ..., invlink = function(x) torch_sigmoid(x))} \tab the module's \code{invlink()} \cr
+}
+
+
+The module is given as generator or instance (an instance is copied, so the original is not trained). Its \code{forward(pred, true)} returns the loss, \code{invlink(x)} maps the link scale to the response scale and is used by \code{predict(type = "response")} and the xAI methods, and the optional \code{link(x)} is its inverse, used for the baseline loss of an intercept-only model (without it, the response means are taken as link values). Parameters of the module (\code{nn_parameter()}) are trained together with the network, so a module replaces \code{custom_parameters}; they are stored in \code{fit$loss$module}. A \code{weights} argument of \code{forward()} receives the observation weights, as for a function. See the examples.
 }
 
 \section{Missing values}{
@@ -553,6 +564,26 @@ nn.fit<- dnn(Sepal.Length~.,
              custom_parameters = list(scale = 1.0)
 )
 nn.fit$loss$parameters$scale
+
+## A custom loss as nn_module: forward() is the loss, invlink() gives
+## predict(type = "response") the response scale, parameters are trained
+## with the network (here the log of the negative binomial dispersion)
+nbinom_loss = torch::nn_module(
+  initialize = function() self$log_theta = torch::nn_parameter(torch::torch_zeros(1L)),
+  forward = function(pred, true) {
+    theta = self$log_theta$exp()
+    mu = pred$exp()
+    -(torch::torch_lgamma(true + theta) - torch::torch_lgamma(theta) - torch::torch_lgamma(true + 1) +
+        theta * torch::torch_log(theta / (theta + mu)) + true * torch::torch_log(mu / (theta + mu)))
+  },
+  invlink = function(x) x$exp(),
+  link = function(x) x$log()
+)
+counts = data.frame(x = runif(300))
+counts$y = rnbinom(300, mu = exp(1 + 2 * counts$x), size = 2)
+nn.fit = dnn(y ~ x, data = counts, loss = nbinom_loss, lr = 0.05, verbose = FALSE)
+range(predict(nn.fit, type = "response"))
+exp(as.numeric(nn.fit$loss$module$log_theta))
 
 ## Multivariate normal likelihood with parametrized covariance matrix
 ## Sigma = L*L^t + D

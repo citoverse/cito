@@ -365,3 +365,44 @@ testthat::test_that("permutation importance and metrics work for binomial models
   testthat::expect_error(summary(m2, importance = "permutation", n_permute = 2L), NA)
   testthat::expect_true(all(is.finite(m2$metrics$value)))
 })
+
+testthat::test_that("custom loss as nn_module: inverse link, trained parameters, weights; a function warns (#165)", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+
+  set.seed(1)
+  torch::torch_manual_seed(1)
+  d = data.frame(x = rnorm(300))
+  d$y = rbinom(300, 1, plogis(2 * d$x))
+  nll = function(pred, true) -(true * torch::nnf_logsigmoid(pred) + (1 - true) * torch::nnf_logsigmoid(-pred))
+  fit = dnn(y ~ x, data = d, loss = nll, epochs = 5L, verbose = FALSE, plot = FALSE)
+  testthat::expect_warning(p <- predict(fit, type = "response"), "no inverse link")
+  testthat::expect_equal(p, suppressWarnings(predict(fit, type = "link")))
+  testthat::expect_silent(predict(fit, type = "link"))
+
+  bern = torch::nn_module(forward = function(pred, true) nll(pred, true), invlink = function(x) torch::torch_sigmoid(x),
+                          link = function(x) torch::torch_logit(x))
+  fit = dnn(y ~ x, data = d, loss = bern, epochs = 5L, verbose = FALSE, plot = FALSE)
+  testthat::expect_equal(predict(fit, type = "response"), plogis(predict(fit, type = "link")), tolerance = 1e-5)
+  testthat::expect_equal(fit$training_properties$baseloss, dnn(y ~ x, data = d, loss = "bernoulli", epochs = 1L, verbose = FALSE, plot = FALSE)$training_properties$baseloss, tolerance = 1e-5)
+
+  gauss = torch::nn_module(
+    initialize = function() self$log_sd = torch::nn_parameter(torch::torch_zeros(1L)),
+    forward = function(pred, true, weights) -torch::distr_normal(pred, self$log_sd$exp())$log_prob(true) * weights,
+    invlink = function(x) x)
+  d$z = d$x + rnorm(300, sd = 3)
+  instance = gauss()
+  fit = dnn(z ~ x, data = d, loss = instance, weights = rep(1, 300), epochs = 30L, lr = 0.05, verbose = FALSE, plot = FALSE)
+  testthat::expect_equal(as.numeric(instance$log_sd), 0)
+  testthat::expect_equal(exp(as.numeric(fit$loss$module$log_sd)), 3, tolerance = 0.15)
+  f = tempfile(fileext = ".rds")
+  saveRDS(fit, f)
+  testthat::expect_equal(predict(readRDS(f)), predict(fit))
+  unlink(f)
+
+  fit = dnn(y ~ x, data = d, loss = nll, epochs = 2L, bootstrap = 2L, verbose = FALSE, plot = FALSE)
+  n = 0
+  withCallingHandlers(predict(fit, type = "response"), warning = function(w) {n <<- n + 1
+    invokeRestart("muffleWarning")})
+  testthat::expect_equal(n, 1)
+})

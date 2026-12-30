@@ -140,6 +140,26 @@ nn.fit<- dnn(Sepal.Length~.,
 )
 nn.fit$loss$parameters$scale
 
+## A custom loss as nn_module: forward() is the loss, invlink() gives
+## predict(type = "response") the response scale, parameters are trained
+## with the network (here the log of the negative binomial dispersion)
+nbinom_loss = torch::nn_module(
+  initialize = function() self$log_theta = torch::nn_parameter(torch::torch_zeros(1L)),
+  forward = function(pred, true) {
+    theta = self$log_theta$exp()
+    mu = pred$exp()
+    -(torch::torch_lgamma(true + theta) - torch::torch_lgamma(theta) - torch::torch_lgamma(true + 1) +
+        theta * torch::torch_log(theta / (theta + mu)) + true * torch::torch_log(mu / (theta + mu)))
+  },
+  invlink = function(x) x$exp(),
+  link = function(x) x$log()
+)
+counts = data.frame(x = runif(300))
+counts$y = rnbinom(300, mu = exp(1 + 2 * counts$x), size = 2)
+nn.fit = dnn(y ~ x, data = counts, loss = nbinom_loss, lr = 0.05, verbose = FALSE)
+range(predict(nn.fit, type = "response"))
+exp(as.numeric(nn.fit$loss$module$log_theta))
+
 ## Multivariate normal likelihood with parametrized covariance matrix
 ## Sigma = L*L^t + D
 ## Helper function to build covariance matrix

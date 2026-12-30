@@ -362,7 +362,7 @@ ce_subsample = function(ce, n, p, n_out, budget = 512*1024^2, max_rows = 5000, m
 # fails in the middle of the first epoch with "unused argument (weights = weights)"
 assert_weights_supported = function(loss, weights) {
   if(is.null(weights)) return(invisible(NULL))
-  if(is.function(loss) && "weights" %in% names(formals(loss))) return(invisible(NULL))
+  if(is.function(loss) && "weights" %in% names(formals(custom_forward(loss)))) return(invisible(NULL))
   stop("'weights' are only supported for custom loss functions with a 'weights' argument, see the argument 'weights' in ?dnn.")
 }
 
@@ -396,13 +396,16 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
       initialize = function() {
         assert_Y_numeric(Y)
 
-        if(is.null(formals(loss)$pred) | is.null(formals(loss)$true)) stop("The custom loss function has to take two arguments: \"pred\" and \"true\"")
+        if(inherits(loss, "nn_module")) self$module = if(inherits(loss, "nn_module_generator")) loss() else loss$clone(deep = TRUE)
+        self$has_invlink = is.function(self$module$invlink)
+        f = custom_forward(loss)
+        if(is.null(formals(f)$pred) | is.null(formals(f)$true)) stop("The custom loss function (or the forward() of a loss module) has to take two arguments: \"pred\" and \"true\"")
 
         Y <- as.matrix(Y)
         self$y_dim = ncol(Y)
         self$responses = colnames(Y)
 
-        self$loss.fkt = loss
+        if(is.null(self$module)) self$loss.fkt = loss
 
         if(!is.null(custom_parameters)) {
           for (name in names(custom_parameters)) {
@@ -420,6 +423,10 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
         else self$baseloss = baseloss
       },
       forward = function(pred, true, weights = NULL) {
+        if(!is.null(self$module)) {
+          if("weights" %in% names(formals(self$module$forward))) return(self$module(pred = pred, true = true, weights = weights))
+          return(self$module(pred = pred, true = true))
+        }
         # bound per call: after to(device), clone or readRDS the parameters are new tensors, and the
         # user's environment (often the global one) must not be written to
         f = self$loss.fkt
@@ -427,8 +434,8 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
         if("weights" %in% names(formals(f))) return(f(pred=pred, true=true, weights = weights))
         else return(f(pred=pred, true=true))
         },
-      link = function(x) {x},
-      invlink = function(x) {x},
+      link = function(x) if(is.function(self$module$link)) self$module$link(x) else x,
+      invlink = function(x) if(self$has_invlink) self$module$invlink(x) else x,
       format_Y = function(Y) {
         assert_Y_numeric(Y)
 
@@ -1208,6 +1215,27 @@ response_distribution = function(loss, mu, size = NULL) {
 
 # a masked dnn() scores hidden cells through a wrapper; the likelihood is that of the wrapped loss
 cell_loss = function(loss) if(inherits(loss, "masked_loss")) loss$inner else loss
+
+custom_forward = function(loss) {
+  if(inherits(loss, "nn_module_generator")) return(loss()$forward)
+  if(inherits(loss, "nn_module")) return(loss$forward)
+  loss
+}
+
+# a custom loss without inverse link predicts the link scale also for type = "response" (#165)
+response_invlink = function(loss) {
+  inner = cell_loss(loss)
+  if(inherits(inner, "custom loss") && !isTRUE(inner$has_invlink))
+    warning(structure(class = c("cito_identity_invlink", "warning", "condition"), list(call = NULL,
+      message = "The custom loss has no inverse link, so type = \"response\" returns the same values as type = \"link\". Give the loss as an nn_module with an invlink() method to get predictions on the response scale, see ?dnn.")))
+  loss$invlink
+}
+
+# one warning for all replicates of a bootstrapped model
+once_identity_invlink = function(expr) {
+  seen = FALSE
+  withCallingHandlers(expr, cito_identity_invlink = function(w) if(seen) invokeRestart("muffleWarning") else seen <<- TRUE)
+}
 
 assert_likelihood = function(loss) {
   if(!inherits(cell_loss(loss), c("gaussian loss", "poisson loss", "negative binomial loss", "bernoulli loss", "binomial loss")))
