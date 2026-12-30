@@ -168,7 +168,7 @@ We support loss functions and likelihoods for different tasks:\tabular{llll}{
    bernoulli \tab Bernoulli likelihood \tab Classification, binary (0/1) outcome per observation \tab \code{integer} (0/1 only), vector, matrix, or data.frame \cr
    poisson \tab Poisson likelihood \tab Regression, count data, e.g. species abundances \tab \code{numeric} (vector, matrix, or data.frame); not enforced as integer \cr
    nbinom \tab Negative binomial likelihood \tab Regression, count data with dispersion parameter \tab \code{numeric} (vector, matrix, or data.frame); not enforced as integer \cr
-   mvp \tab multivariate probit model \tab joint species distribution model, multi species (presence absence) \tab \code{integer} (0/1 only) matrix/data.frame with \eqn{\ge}2 columns; vectors/factors not accepted \cr
+   mvp \tab multivariate probit model \tab joint species distribution model, multi species (presence absence); \code{predict(type = "response")} returns the marginal occurrence probability, with the latent factors integrated out \tab \code{integer} (0/1 only) matrix/data.frame with \eqn{\ge}2 columns; vectors/factors not accepted \cr
    multinomial \tab Multinomial likelihood \tab step selection in animal movement models \tab \code{factor}/\code{character} (vector or 1-column matrix/data.frame), or \code{integer} matrix/data.frame with \eqn{\ge}2 columns \cr
    clogit \tab conditional binomial \tab step selection in animal movement models \tab \code{factor}/\code{character} (vector or 1-column matrix/data.frame), or \code{integer} matrix/data.frame with \eqn{\ge}2 columns \cr
 }

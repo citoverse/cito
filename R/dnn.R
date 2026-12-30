@@ -74,7 +74,7 @@
 #' | bernoulli | Bernoulli likelihood | Classification, binary (0/1) outcome per observation | `integer` (0/1 only), vector, matrix, or data.frame |
 #' | poisson | Poisson likelihood |Regression, count data, e.g. species abundances| `numeric` (vector, matrix, or data.frame); not enforced as integer |
 #' | nbinom | Negative binomial likelihood | Regression, count data with dispersion parameter | `numeric` (vector, matrix, or data.frame); not enforced as integer |
-#' | mvp | multivariate probit model | joint species distribution model, multi species (presence absence) | `integer` (0/1 only) matrix/data.frame with \eqn{\ge}2 columns; vectors/factors not accepted |
+#' | mvp | multivariate probit model | joint species distribution model, multi species (presence absence); `predict(type = "response")` returns the marginal occurrence probability, with the latent factors integrated out | `integer` (0/1 only) matrix/data.frame with \eqn{\ge}2 columns; vectors/factors not accepted |
 #' | multinomial | Multinomial likelihood | step selection in animal movement models | `factor`/`character` (vector or 1-column matrix/data.frame), or `integer` matrix/data.frame with \eqn{\ge}2 columns |
 #' | clogit | conditional binomial | step selection in animal movement models | `factor`/`character` (vector or 1-column matrix/data.frame), or `integer` matrix/data.frame with \eqn{\ge}2 columns |
 #'

@@ -783,7 +783,8 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
         return(-log(Eprob) - maxlogprob)
       },
       link = function(x) {torch::torch_tensor(stats::binomial("probit")$linkfun(as.matrix(x$cpu())), dtype = torch::torch_float32())},
-      invlink = function(x) {torch::torch_sigmoid(x*1.7012)},
+      # the marginal occurrence probability: z ~ N(0, I) is integrated out, P = Phi(eta / sqrt(1 + |L_j|^2))
+      invlink = function(x) {torch::torch_sigmoid(x$div((self$parameter$detach()$to(device = x$device)$pow(2)$sum(2) + 1)$sqrt())*1.7012)},
       format_Y = function(Y) {
         assert_Y_mvp(Y)
         Y <- as.matrix(Y)

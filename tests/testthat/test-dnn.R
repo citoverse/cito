@@ -234,3 +234,36 @@ testthat::test_that("embeddings are returned without the inverse link", {
   m = dnn(y ~ ., data = d, loss = "bernoulli", hidden = 5L, epochs = 2L, plot = FALSE, verbose = FALSE)
   testthat::expect_equal(predict(m, return_embeddings = TRUE, type = "response"), predict(m, return_embeddings = TRUE, type = "link"))
 })
+
+
+testthat::test_that("mvp predicts the marginal occurrence probability", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(3)
+  X = matrix(rnorm(200), 100, 2)
+  Y = matrix(rbinom(400, 1, 0.5), 100, 4)
+  m = dnn(X = X, Y = Y, loss = "mvp", epochs = 2L, verbose = FALSE, plot = FALSE)
+  L = as.matrix(m$loss$parameter)
+  eta = predict(m, type = "link")
+  testthat::expect_equal(as.vector(predict(m, type = "response")), as.vector(plogis(1.7012 * eta / matrix(sqrt(1 + rowSums(L^2)), 100, 4, byrow = TRUE))), tolerance = 1e-5)
+})
+
+
+testthat::test_that("mvp predictions recover the true marginal probability", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  skip_if_not_extended()
+  set.seed(1)
+  torch::torch_manual_seed(1L)
+  n = 1000
+  J = 10
+  X = matrix(rnorm(n * 2), n, 2)
+  B = matrix(rnorm(2 * J), 2, J)
+  L = matrix(rnorm(J * 2, sd = 1.5), J, 2)
+  eta = X %*% B
+  Y = 1 * (eta + matrix(rnorm(n * 2), n, 2) %*% t(L) + matrix(rnorm(n * J), n, J) > 0)
+  p_true = pnorm(eta / matrix(sqrt(1 + rowSums(L^2)), n, J, byrow = TRUE))
+  m = dnn(X = X, Y = Y, loss = "mvp", hidden = c(50L, 50L), optimizer = "adam", lr = 0.01, epochs = 200L, verbose = FALSE, plot = FALSE)
+  # 0.168 with the probability at z = 0 (cito <= 1.3), 0.042 with the marginal
+  testthat::expect_lt(sqrt(mean((predict(m, type = "response") - p_true)^2)), 0.08)
+})
