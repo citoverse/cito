@@ -125,7 +125,7 @@ testthat::test_that("DNN weights work with hyperparameter tuning", {
 
   testthat::expect_error({
     m <- dnn(Y ~ X1 + X2, data = df, loss = weighted_mse, weights = w,
-             lr = tune(values = c(0.01, 0.1)), epochs = 2L,
+             lr = tune(values = c(0.01, 0.03)), epochs = 2L,
              tuning = config_tuning(steps = 2, CV = 2), verbose = FALSE, plot = FALSE)
   }, NA)
   expect_fitted(m)
