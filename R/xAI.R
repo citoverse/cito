@@ -72,7 +72,7 @@ PDP.citodnn <- function(model,
   y <- NULL
   group <- NULL
 
-  perm_data <- stats::model.matrix(model$training_properties$formula, data)[, -1, drop=FALSE]
+  perm_data <- stats::model.matrix(stats::delete.response(stats::terms(model$training_properties$formula)), data)[, -1, drop=FALSE]
 
   link <- model$loss$invlink
 
@@ -287,14 +287,14 @@ getPDP = function(model, data, K, v, ice = FALSE, resolution.ice,  perm_data , l
         }
 
         if(ice){
-          perm_dat<-stats::model.matrix(model$training_properties$formula, data)[, -1, drop=FALSE]
+          perm_dat<-stats::model.matrix(stats::delete.response(stats::terms(model$training_properties$formula)), data)[, -1, drop=FALSE]
           instances <- seq(from = min(perm_dat[,v]),
                            to = max(perm_dat[,v]),
                            length.out = resolution.ice + 1)
           #instances = sample(unique(perm_dat[,v]), resolution.ice)
 
           df_ice <- lapply(seq_len(length(instances)), function(i){
-            perm_dat<-stats::model.matrix(model$training_properties$formula, data)[, -1, drop=FALSE]
+            perm_dat<-stats::model.matrix(stats::delete.response(stats::terms(model$training_properties$formula)), data)[, -1, drop=FALSE]
             perm_dat[,v] <- instances[i]
             return(cbind(instances[i] ,as.numeric(link(net(torch::torch_tensor(perm_dat,
                                                                                      device = device,
@@ -932,7 +932,8 @@ get_importance<- function(model,
       pred = torch::torch_tensor(pred)
       l = if(is.null(weights)) loss(pred = pred, true = true) else loss(pred = pred, true = true, weights = torch::torch_tensor(weights, dtype = torch::torch_float32()))
       l = as.matrix(l)
-      if(!joint) l[unobserved] = NA
+      # binomial: one loss value per response, the target has successes and failures
+      if(!joint) l[unobserved[, seq_len(ncol(l)), drop = FALSE]] = NA
       if(joint) mean(l) else colMeans(l, na.rm = TRUE)
     }
 

@@ -345,3 +345,23 @@ testthat::test_that("binomial with several responses: successes, then failures, 
   testthat::expect_equal(dim(drop(simulate(m, newdata = d[1:5, ], size = size[1:5, ]))), c(5L, 3L))
   testthat::expect_error(dnn(cbind(sp1, sp2, f1) ~ x, data = d, loss = "binomial", epochs = 1L, verbose = FALSE, plot = FALSE), "even number of columns")
 })
+
+
+testthat::test_that("permutation importance and metrics work for binomial models, one and several responses", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(11)
+  n = 200
+  d = data.frame(x = rnorm(n), z = rnorm(n))
+  size = matrix(sample(3:8, n * 2, TRUE), n, 2)
+  S = matrix(rbinom(n * 2, size, plogis(outer(d$x, c(1, -1)))), n, 2)
+  d$s1 = S[, 1]
+  d$s2 = S[, 2]
+  d$f1 = size[, 1] - S[, 1]
+  d$f2 = size[, 2] - S[, 2]
+  m1 = dnn(cbind(s1, f1) ~ x + z, data = d, loss = "binomial", epochs = 2L, verbose = FALSE, plot = FALSE)
+  testthat::expect_error(summary(m1, importance = "permutation", n_permute = 2L), NA)
+  m2 = dnn(cbind(s1, s2, f1, f2) ~ x + z, data = d, loss = "binomial", epochs = 2L, validation = 0.2, metrics = c("auc", "accuracy"), verbose = FALSE, plot = FALSE)
+  testthat::expect_error(summary(m2, importance = "permutation", n_permute = 2L), NA)
+  testthat::expect_true(all(is.finite(m2$metrics$value)))
+})

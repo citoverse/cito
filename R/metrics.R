@@ -69,7 +69,10 @@ builtin_metric = function(name, loss) {
       obs = if(ncol(true) == 1) true[, 1] else max.col(true, ties.method = "first")
       return(mean(max.col(pred, ties.method = "first") == obs))
     }
-    if(loss == "binomial") true = true[, 1, drop = FALSE] / rowSums(true)
+    if(loss == "binomial") {
+      J = ncol(pred)
+      true = true[, seq_len(J), drop = FALSE] / (true[, seq_len(J), drop = FALSE] + true[, J + seq_len(J), drop = FALSE])
+    }
     vapply(seq_len(ncol(pred)), function(j) {
       ok = !is.na(true[, j])
       metric_functions[[name]](pred[ok, j], true[ok, j])
@@ -83,6 +86,8 @@ metric_batch = function(model, output, target) {
   p = torch::with_no_grad(model$loss$invlink(p$detach()))
   true = matrix(as.array(target$cpu()), nrow = target$size(1))
   true[is.nan(true)] = NA
+  # a response given as input is scored only where it was hidden; shown cells would make the metric optimistic
+  if(is.list(output)) true[!matrix(as.array(output$hidden$cpu()), nrow = nrow(true))] = NA
   list(pred = matrix(as.array(p$cpu()), nrow = p$size(1)), true = true)
 }
 
