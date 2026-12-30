@@ -33,7 +33,9 @@ mmn(
   plot = TRUE,
   verbose = TRUE,
   num_threads = 4L,
-  masking = NULL
+  masking = NULL,
+  metrics = NULL,
+  metrics_train = FALSE
 )
 }
 \arguments{
@@ -93,6 +95,11 @@ mmn(
 
 \item{masking}{\code{NULL} or a one-sided formula naming the modalities, predictors of \code{dnn()} terms
 and responses (\code{.} = all) that are hidden at random during training, see the sections on masking.}
+
+\item{metrics}{\code{NULL} (default), or performance metrics computed once per epoch next to the loss: a character
+vector of built-in metrics, or a named list of built-in names and functions \code{function(pred, true)}, see the section on metrics in \code{\link{dnn}}}
+
+\item{metrics_train}{if TRUE, the metrics are also computed on the training data, from the minibatch outputs of each epoch}
 }
 \value{
 An S3 object of class \code{"citommn"} is returned. It is a list containing everything there is to know about the model and its training process.
@@ -104,6 +111,7 @@ The list consists of the following attributes:
 \item{model_properties}{A list of properties, that define the architecture of the model.}
 \item{training_properties}{A list of all training hyperparameters used the last time the model was trained.}
 \item{losses}{A data.frame containing training and validation losses of each epoch.}
+\item{metrics}{A data.frame of the performance metrics per epoch, see \code{metrics}; NULL if none were requested.}
 \item{best_epoch_net_state_dict}{Serialized state dict of net from the best training epoch.}
 \item{best_epoch_loss_state_dict}{Serialized state dict of loss from the best training epoch.}
 \item{last_epoch_net_state_dict}{Serialized state dict of net from the last training epoch.}

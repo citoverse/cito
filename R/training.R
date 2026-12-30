@@ -56,9 +56,12 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
   }
 
   penalty = penalty_groups(model, net_parameters)
+  metrics = model$training_properties$metrics
+  score_train = !is.null(metrics) && (is.null(valid_dl) || isTRUE(model$training_properties$metrics_train))
 
   for (epoch in min(which(is.na(model$losses$train_l))):(epochs+ min(which(is.na(model$losses$train_l))) - 1)) {
     train_l <- c()
+    train_batches = list()
     model$training_properties$epoch <- epoch
 
     ### Batch evaluation ###
@@ -86,6 +89,7 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
       penalty_prox(penalty, optimizer)
 
       train_l <- c(train_l, loss$item())
+      if(score_train) train_batches = c(train_batches, list(metric_batch(model, output, target)))
     })
 
     # the epoch mean, not the last batch: a NaN or Inf in any batch has already corrupted the weights
@@ -96,6 +100,8 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
     }
 
     model$losses$train_l[epoch] <- mean(train_l)
+
+    if(score_train) model$metrics = rbind(model$metrics, metric_rows(metrics, train_batches, epoch, "train", model$loss$responses))
 
     if(epoch >= model$training_properties$burnin) {
       if(model$losses$train_l[epoch] > model$training_properties$baseloss) {
@@ -128,6 +134,7 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
       model$loss$train(FALSE)
 
       valid_l <- c()
+      valid_batches = list()
 
       # $train(FALSE) only switches dropout and batch norm; autograd stays on, so without this
       # every validation batch builds a graph it never uses. On a fine-tuned MobileNetV2 that is
@@ -145,9 +152,11 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
         loss <- if (has_weights) model$loss(output, target, weights = weights)$mean()
                 else model$loss(output, target)$mean()
         valid_l <- c(valid_l, loss$item())
+        if(!is.null(metrics)) valid_batches = c(valid_batches, list(metric_batch(model, output, target)))
       })
       })
       model$losses$valid_l[epoch] <- mean(valid_l)
+      if(!is.null(metrics)) model$metrics = rbind(model$metrics, metric_rows(metrics, valid_batches, epoch, "valid", model$loss$responses))
 
       model$net$train(TRUE)
       model$loss$train(TRUE)
@@ -167,10 +176,10 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
     }
 
     if(!is.null(valid_dl)){
-      if(model$training_properties$verbose) cat(sprintf("Loss at epoch %d: training: %3.3f, validation: %3.3f, lr: %3.5f\n",
-                              epoch, model$losses$train_l[epoch], model$losses$valid_l[epoch],optimizer$param_groups[[1]]$lr))
+      if(model$training_properties$verbose) cat(sprintf("Loss at epoch %d: training: %3.3f, validation: %3.3f, lr: %3.5f%s\n",
+                              epoch, model$losses$train_l[epoch], model$losses$valid_l[epoch],optimizer$param_groups[[1]]$lr, metric_text(model$metrics, epoch)))
     }else{
-      if (model$training_properties$verbose) cat(sprintf("Loss at epoch %d: %3f, lr: %3.5f\n", epoch, model$losses$train_l[epoch],optimizer$param_groups[[1]]$lr))
+      if (model$training_properties$verbose) cat(sprintf("Loss at epoch %d: %3f, lr: %3.5f%s\n", epoch, model$losses$train_l[epoch],optimizer$param_groups[[1]]$lr, metric_text(model$metrics, epoch)))
     }
 
     ### create plot ###
@@ -179,7 +188,8 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
       citocnn = "Training of CNN",
       citommn = "Training of MMN"
     )
-    if(model$training_properties$plot) visualize.training(model$losses,epoch, main = main, new = plot_new, baseline = model$training_properties$baseloss)
+    if(model$training_properties$plot && !is.null(metrics)) visualize_with_metrics(model, epoch, main)
+    else if(model$training_properties$plot) visualize.training(model$losses,epoch, main = main, new = plot_new, baseline = model$training_properties$baseloss)
     plot_new <- FALSE
 
     # Save best weights
