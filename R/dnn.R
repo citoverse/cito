@@ -417,10 +417,7 @@ dnn <- function(formula = NULL,
     masking = dnn_masking(mask_vars, masking, X, Y, formula)
   }
   if(!is.null(masking) && length(masking$resp) > 0) {
-    if(!is.null(weights)) stop("weights are not supported when the response is given as input.", call. = FALSE)
-    if(!(is.function(loss) || loss %in% c("mse", "mae", "gaussian", "bernoulli", "poisson", "nbinom")))
-      stop("With the response as input the loss must be elementwise: mse, mae, gaussian, bernoulli, poisson, nbinom or a function.", call. = FALSE)
-    loss_obj <- masked_loss(masked_inner_loss(loss, as.matrix(Y), custom_parameters, baseloss))
+    loss_obj <- response_input_loss(loss, Y, custom_parameters, baseloss, weights)
   } else {
     loss_obj <- get_loss(loss, Y, custom_parameters, baseloss, weights)
   }

@@ -195,10 +195,7 @@ mmn <- function(formula,
   checkmate::assert(checkmate::checkNull(masking), checkmate::checkFormula(masking))
   masking <- mmn_masking(masking, formula[[3]], dataList, response_names(NULL, Y))
   if(length(masking$resp) > 0) {
-    if(!is.null(weights)) stop("weights are not supported when the response is given as input.", call. = FALSE)
-    if(!(is.function(loss) || loss %in% c("mse", "mae", "gaussian", "bernoulli", "poisson", "nbinom")))
-      stop("With the response as input the loss must be elementwise: mse, mae, gaussian, bernoulli, poisson, nbinom or a function.", call. = FALSE)
-    loss_obj <- masked_loss(masked_inner_loss(loss, as.matrix(Y), custom_parameters, baseloss))
+    loss_obj <- response_input_loss(loss, Y, custom_parameters, baseloss, weights)
   } else {
     loss_obj <- get_loss(loss, Y, custom_parameters, baseloss, weights)
   }
@@ -233,13 +230,13 @@ mmn <- function(formula,
 
   resp_hidden <- NULL
   if(length(masking$resp) > 0) {
-    vm <- mmn_response_validation_mask(Y_raw, valid, masking)
+    vm <- response_validation_mask(Y_raw, valid, masking)
     valid <- vm$valid
     resp_hidden <- vm$mask
   }
   val_hidden <- if(is.null(masking)) NULL else mmn_validation_mask(dim(Y)[1], valid, masking$masked)
   weights_torch <- if(is.null(weights)) NULL else torch::torch_tensor(weights)
-  dls <- build_loaders(c(mmn_apply_mask(X, val_hidden), mmn_response_input(Y_raw, masking, resp_hidden)), Y, weights = weights_torch, valid = valid, batch_size = batchsize, shuffle = shuffle,
+  dls <- build_loaders(c(mmn_apply_mask(X, val_hidden), response_input_tensor(Y_raw, masking, resp_hidden)), Y, weights = weights_torch, valid = valid, batch_size = batchsize, shuffle = shuffle,
                        from_folder = from_folder, data_augmentation = data_augmentation, num_threads = num_threads)
   train_dl <- dls$train_dl
   valid_dl <- dls$valid_dl
@@ -290,7 +287,7 @@ mmn <- function(formula,
   out$model_properties <- model_properties
   out$training_properties <- training_properties
 
-  if(length(masking$resp) > 0) set_mmn_eval_scale(out)
+  if(length(masking$resp) > 0) set_response_eval_scale(out)
 
   out <- train_model(model = out, epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl)
 

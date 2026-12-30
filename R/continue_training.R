@@ -392,14 +392,14 @@ continue_training.citommn <- function(model,
   if(length(m$resp) > 0) {
     rh <- model$data$resp_hidden
     if(new_validation_split || is.null(rh) || nrow(rh) != dim(Y)[1] || !identical(valid, model$data$validation)) {
-      vm <- mmn_response_validation_mask(Y_raw, valid, m)
+      vm <- response_validation_mask(Y_raw, valid, m)
       valid <- vm$valid
       rh <- vm$mask
     }
-    resp_in <- mmn_response_input(Y_raw, m, rh)
+    resp_in <- response_input_tensor(Y_raw, m, rh)
     model$data$resp_hidden <- rh
     model$data$validation <- valid
-    set_mmn_eval_scale(model)
+    set_response_eval_scale(model)
   }
   masked <- mmn_masked(model)
   if(!is.null(masked)) {

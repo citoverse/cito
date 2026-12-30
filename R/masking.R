@@ -255,8 +255,9 @@ input_rows = function(x) {
   if(inherits(x, "torch_tensor")) x$size(1) else if(inherits(x, "citoraster")) nrow(x$coords) else length(x)
 }
 
-# the response columns given as input: observed values, NaN where unknown or hidden by the validation mask
-mmn_response_input = function(Y, masking, hidden = NULL) {
+# mmn() and cnn(): the response columns given as input, observed values, NaN where unknown or hidden by
+# the validation mask
+response_input_tensor = function(Y, masking, hidden = NULL) {
   if(is.null(masking) || length(masking$resp) == 0) return(NULL)
   R = as.matrix(Y)[, masking$resp, drop = FALSE]
   storage.mode(R) = "double"
@@ -265,13 +266,21 @@ mmn_response_input = function(Y, masking, hidden = NULL) {
   torch::torch_tensor(unname(R), dtype = torch::torch_float32())
 }
 
-mmn_response_validation_mask = function(Y, valid, masking) {
+response_validation_mask = function(Y, valid, masking) {
   k = length(masking$resp)
   if(k == 0) return(list(mask = NULL, valid = valid))
   draw_validation_mask(as.matrix(Y)[, masking$resp, drop = FALSE], valid, list(always = rep(FALSE, k), random = rep(TRUE, k)))
 }
 
-set_mmn_eval_scale = function(object) {
+# The loss of a model with the response as input: elementwise, unweighted, scored on hidden cells only.
+response_input_loss = function(loss, Y, custom_parameters, baseloss, weights) {
+  if(!is.null(weights)) stop("weights are not supported when the response is given as input.", call. = FALSE)
+  if(!(is.function(loss) || loss %in% c("mse", "mae", "gaussian", "bernoulli", "poisson", "nbinom")))
+    stop("With the response as input the loss must be elementwise: mse, mae, gaussian, bernoulli, poisson, nbinom or a function.", call. = FALSE)
+  masked_loss(masked_inner_loss(loss, as.matrix(Y), custom_parameters, baseloss))
+}
+
+set_response_eval_scale = function(object) {
   v = object$data$validation
   m = object$model_properties$masking
   object$loss$eval_scale = if(is.null(v)) NULL else
