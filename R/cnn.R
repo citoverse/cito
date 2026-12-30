@@ -154,7 +154,6 @@ cnn <- function(X,
 
   # Only return the model properties if no Y specified (Used in mmn())
   if(is.null(Y)) {
-    if(!is.null(masking)) stop("'masking' of a cnn() term is not available inside mmn(); mmn(masking = ) hides whole modalities.", call. = FALSE)
 
     # TODO: X handling at the beginning, Y at the end (MAX)
     if(lazy_input(X)) {
