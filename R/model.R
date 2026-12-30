@@ -206,6 +206,11 @@ build_dnn = function(model_properties) {
 
 
 build_cnn <- function(model_properties) {
+  m <- model_properties$masking
+  if(!is.null(m)) {
+    model_properties$masking <- NULL
+    return(MaskedCNN(model_properties, m))
+  }
   if(!is.null(model_properties$custom)) return(build_custom(model_properties, classname = "CNN"))
 
   input_shape = model_properties$input

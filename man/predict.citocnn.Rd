@@ -11,6 +11,7 @@
   device = NULL,
   batchsize = NULL,
   return_embeddings = FALSE,
+  Y = NULL,
   ...
 )
 }
@@ -31,6 +32,12 @@
 \item{batchsize}{An integer specifying the number of samples to be processed at the same time. If \code{NULL}, the function uses the same batchsize that was used when training the model. Default is \code{NULL}.}
 
 \item{return_embeddings}{Return embeddings instead of predictions}
+
+\item{Y}{Only for a model whose \code{masking} gives the response as input: a matrix of the observed
+responses to condition on, one row per sample of \code{newdata}, with \code{NA} where a response is
+unknown. Columns are matched by name (or, without names, are the responses given as input in their
+order). Responses given here are not predicted (\code{NA} in the output). Without \code{Y} all
+responses are unknown and the prediction is unconditional. See the section on masking in \code{\link{cnn}}.}
 
 \item{...}{Additional arguments (currently not used).}
 }

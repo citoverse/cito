@@ -258,7 +258,8 @@ continue_training.citocnn <- function(model,
   X_r = X
   Y_r = Y
   weights_r = weights
-  Y <- model$loss$format_Y(Y)
+  m <- model$model_properties$masking
+  Y <- if(is.null(m)) model$loss$format_Y(Y) else format_Y_na(model$loss, Y)
 
   if(new_validation_split) check_raster_newdata(X, model$data$X, model$model_properties$input)
 
@@ -298,9 +299,23 @@ continue_training.citocnn <- function(model,
     }
   }
 
+  resp_in <- NULL
+  if(!is.null(m)) {
+    rh <- model$data$resp_hidden
+    if(new_validation_split || is.null(rh) || !identical(valid, model$data$validation)) {
+      vm <- response_validation_mask(Y_r, valid, m)
+      valid <- vm$valid
+      rh <- vm$mask
+    }
+    resp_in <- response_input_tensor(Y_r, m, rh)
+    model$data$resp_hidden <- rh
+    model$data$validation <- valid
+    set_response_eval_scale(model)
+  }
+
   nw <- if(is.null(model$training_properties$num_workers)) 0L else model$training_properties$num_workers
   nt <- if(is.null(model$training_properties$num_threads)) 4L else model$training_properties$num_threads
-  dls <- build_loaders(list(X), Y, weights = weights, valid = valid, batch_size = bs, shuffle = sh,
+  dls <- build_loaders(c(list(X), resp_in), Y, weights = weights, valid = valid, batch_size = bs, shuffle = sh,
                        from_folder = from_folder, num_workers = nw, num_threads = nt)
   train_dl <- dls$train_dl
   valid_dl <- dls$valid_dl

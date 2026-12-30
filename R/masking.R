@@ -1,4 +1,4 @@
-# Input masking for dnn() and mmn(): masked inputs are hidden at random in training, with one rate
+# Input masking for dnn(), cnn() and mmn(): masked inputs are hidden at random in training, with one rate
 # p ~ U(0,1) drawn per row and minibatch, and enter as unknown (0 plus an indicator), as do NA values.
 
 masking_names = function(f) {
@@ -180,6 +180,61 @@ MaskedDNN = torch::nn_module(
     if(!scored || self$n_resp == 0) return(out)
     s = torch::torch_cat(list(torch::torch_ones(c(B, 1L), dtype = torch::torch_bool(), device = x$device), unknown), 2L)
     list(pred = out, hidden = s$index_select(2L, idx(self$resp_map)))
+  }
+)
+
+# cnn(): masking names response columns given as input ('.' = all of them); images are not masked.
+cnn_masking = function(masking, Y) {
+  if(is.null(masking)) return(NULL)
+  responses = response_names(NULL, Y)
+  nm = masking_names(masking)
+  bad = setdiff(nm, c(".", responses))
+  if(length(bad) > 0) stop("'masking' of cnn() names response columns only ('.' = all of them), not: ", paste(bad, collapse = ", "), call. = FALSE)
+  if(length(responses) < 2) stop("The response can be given as input only with several response columns.", call. = FALSE)
+  resp = if("." %in% nm) responses else intersect(nm, responses)
+  list(responses = responses, resp = sort(match(resp, responses)), n_y = length(responses), rule = deparse1(masking))
+}
+
+# The convolutional part (and a transfer model) gives the image features; the response columns given as
+# input enter next to them, as values and unknown indicators, the linear layers of the architecture.
+MaskedCNN = torch::nn_module(
+  "CNN",
+  initialize = function(model_properties, masking) {
+    arch = model_properties$architecture
+    lin = vapply(arch, function(l) inherits(l, "linear"), logical(1))
+    if(any(vapply(arch[lin], function(l) isTRUE(l$normalization), logical(1))))
+      stop("Batch normalization in linear layers is not available when the response is given as input.", call. = FALSE)
+    body = model_properties
+    body$architecture = arch[!lin]
+    body$output = NULL
+    self$body = build_cnn(body)
+    self$body$eval()
+    n_feat = torch::with_no_grad(self$body(torch::torch_zeros(c(2L, model_properties$input))))$size(2)
+    self$body$train()
+    self$n_resp = length(masking$resp)
+    d = n_feat + 2L * self$n_resp
+    layers = list()
+    for(l in arch[lin]) {
+      layers = c(layers, torch::nn_linear(d, l$n_neurons, bias = l$bias), get_activation_layer(l$activation))
+      if(l$dropout > 0) layers = c(layers, torch::nn_dropout(l$dropout))
+      d = l$n_neurons
+    }
+    self$head = do.call(torch::nn_sequential, c(layers, list(torch::nn_linear(d, model_properties$output))))
+    map = rep(1L, masking$n_y)
+    map[masking$resp] = 1L + seq_len(self$n_resp)
+    self$resp_map = map
+  },
+  forward = function(x, r = NULL, return_embeddings = FALSE, scored = FALSE) {
+    h = self$body(x)
+    if(return_embeddings) return(h)
+    B = h$size(1)
+    if(is.null(r)) r = torch::torch_full(c(B, self$n_resp), NaN, dtype = h$dtype, device = h$device)
+    unknown = torch::torch_isnan(r)
+    if(self$training) unknown = unknown$logical_or(torch::torch_rand(r$shape, device = r$device) < torch::torch_rand(c(B, 1L), device = r$device))
+    out = self$head(torch::torch_cat(list(h, r$nan_to_num(0)$masked_fill(unknown, 0), unknown$to(dtype = h$dtype)), 2L))
+    if(!scored) return(out)
+    s = torch::torch_cat(list(torch::torch_ones(c(B, 1L), dtype = torch::torch_bool(), device = h$device), unknown), 2L)
+    list(pred = out, hidden = s$index_select(2L, torch::torch_tensor(self$resp_map, dtype = torch::torch_long(), device = h$device)))
   }
 )
 

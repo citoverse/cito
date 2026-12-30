@@ -30,7 +30,8 @@ cnn(
   baseloss = NULL,
   device = c("cpu", "cuda", "mps"),
   plot = TRUE,
-  verbose = TRUE
+  verbose = TRUE,
+  masking = NULL
 )
 }
 \arguments{
@@ -83,6 +84,9 @@ cnn(
 \item{plot}{Whether to plot the training progress. Default is TRUE.}
 
 \item{verbose}{Whether to print detailed training progress. Default is TRUE.}
+
+\item{masking}{\code{NULL} or a one-sided formula naming response columns (\code{.} = all of them) that are
+given to the network as inputs, hidden at random during training, see the section on masking.}
 }
 \value{
 An S3 object of class \code{"citocnn"} is returned. It is a list containing everything there is to know about the model and its training process.
