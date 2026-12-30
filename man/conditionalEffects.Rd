@@ -79,7 +79,7 @@ conditionalEffects(
 \value{
 an S3 object of class \code{"conditionalEffects"} is returned.
 The list consists of the following attributes:
-\item{result}{3-dimensional array with the raw results}
+\item{result}{3-dimensional array (observations x predictors x predictors) with the effect of every observation, for the continuous predictors and the rows used (\code{subsample}, \code{indices}). The diagonal holds the first derivatives of the prediction on the scale given by \code{type}. With \code{interactions = TRUE} and \code{method = "analytical"}, the off-diagonal elements hold the cross-partial derivatives divided by 2, on the same scale (interactions are computed only on that scale); without interactions they are \code{NA}}
 \item{mean}{Matrix, average conditional effects}
 \item{abs}{Matrix, summed absolute conditional effects}
 \item{sd}{Matrix, standard deviation of the conditional effects}
