@@ -259,7 +259,7 @@ testthat::test_that("NA cells of several responses are not scored and the rows s
   testthat::expect_equal(dim(predict(m)), c(n, 5L))
   testthat::expect_true(is.finite(logLik(m)))
   testthat::expect_equal(as.vector(is.na(residuals(m))), as.vector(is.na(Y[-m$data$validation, ])))
-  testthat::expect_equal(nrow(continue_training(m, epochs = 1L, verbose = FALSE)$data$X), n)
+  testthat::expect_equal(nrow(continue_training(m, epochs = 1L)$data$X), n)
   dd = cbind(d, Y)
   testthat::expect_equal(nrow(dnn(cbind(sp1, sp2, sp3) ~ a + b, data = dd, loss = "poisson", epochs = 1L, verbose = FALSE, plot = FALSE)$data$X), n)
   dd$a[1] = NA
@@ -331,4 +331,57 @@ testthat::test_that("predict() returns NA in place for rows of newdata with NA p
   nd = iris[c(1, 51, 101), ]
   nd$Sepal.Length[2] = NA
   testthat::expect_equal(which(is.na(predict(fc, as.matrix(nd[, 1:4]), type = "class"))), 2L)
+})
+
+testthat::test_that("metrics: built-ins, custom functions, NA cells, continue_training and saveRDS", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  testthat::expect_equal(cito:::metric_functions$auc(1:10, rep(0:1, each = 5)), 1)
+  testthat::expect_equal(cito:::metric_functions$auc(rep(1, 10), rep(0:1, 5)), 0.5)
+  testthat::expect_true(is.na(cito:::metric_functions$auc(1:10, rep(1, 10))))
+  set.seed(5)
+  d = data.frame(x1 = rnorm(100), x2 = rnorm(100))
+  d$Y1 = rbinom(100, 1, plogis(2 * d$x1))
+  d$Y2 = rbinom(100, 1, plogis(-d$x2))
+  m = dnn(cbind(Y1, Y2) ~ x1 + x2, data = d, loss = "bernoulli", epochs = 3L, validation = 0.3, verbose = FALSE, plot = FALSE, ce = FALSE,
+          metrics = list("auc", "logloss", prev = function(pred, true) colMeans(pred)), metrics_train = TRUE)
+  testthat::expect_equal(names(m$metrics), c("epoch", "set", "metric", "response", "value"))
+  testthat::expect_equal(nrow(m$metrics), 3 * 2 * 3 * 3)
+  testthat::expect_setequal(unique(m$metrics$response), c("Y1", "Y2", "mean"))
+  v = m$metrics[m$metrics$set == "valid" & m$metrics$metric == "logloss" & m$metrics$response == "mean", ]
+  testthat::expect_equal(v$value, m$losses$valid_l, tolerance = 1e-4)
+  testthat::expect_error(dnn(Sepal.Length ~ ., data = iris, epochs = 1L, metrics = "auc", verbose = FALSE, plot = FALSE), "not available for the loss 'mse'")
+  testthat::expect_error(dnn(Sepal.Length ~ ., data = iris, epochs = 1L, metrics = list(function(pred, true) 1), verbose = FALSE, plot = FALSE), "needs a name")
+  m2 = continue_training(m, epochs = 2L)
+  testthat::expect_equal(sort(unique(m2$metrics$epoch)), 1:5)
+  f = tempfile(fileext = ".rds")
+  saveRDS(m2, f)
+  testthat::expect_equal(readRDS(f)$metrics, m2$metrics)
+  testthat::expect_output(print(readRDS(f)), "Metrics at epoch 5")
+  d$Y1[1:60] = NA
+  m3 = dnn(cbind(Y1, Y2) ~ x1 + x2, data = d, loss = "bernoulli", epochs = 1L, verbose = FALSE, plot = FALSE, ce = FALSE,
+           metrics = list("auc", n = function(pred, true) colSums(!is.na(true))))
+  n = m3$metrics[m3$metrics$metric == "n", ]
+  testthat::expect_equal(n$value[n$response == "Y1"], 40)
+  testthat::expect_equal(n$value[n$response == "Y2"], 100)
+  testthat::expect_false(is.na(m3$metrics$value[m3$metrics$metric == "auc" & m3$metrics$response == "Y1"]))
+})
+
+testthat::test_that("metrics for classification, counts and masked models", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(6)
+  m = dnn(Species ~ ., data = iris, loss = "cross-entropy", epochs = 2L, validation = 0.2, verbose = FALSE, plot = FALSE, ce = FALSE, metrics = "accuracy")
+  acc = m$metrics$value[m$metrics$epoch == 2]
+  valid = m$data$validation
+  testthat::expect_equal(acc, mean(predict(m, iris[valid, ], type = "class") == iris$Species[valid]), tolerance = 1e-6)
+  d = data.frame(x = rnorm(100))
+  d$C = rpois(100, exp(d$x))
+  m = dnn(C ~ x, data = d, loss = "poisson", epochs = 1L, verbose = FALSE, plot = FALSE, ce = FALSE, metrics = c("rmse", "spearman"))
+  testthat::expect_equal(m$metrics$metric, c("rmse", "spearman"))
+  d$Y1 = rbinom(100, 1, 0.5)
+  d$Y2 = rbinom(100, 1, 0.5)
+  m = dnn(cbind(Y1, Y2) ~ x, data = d, loss = "bernoulli", epochs = 2L, validation = 0.3, verbose = FALSE, plot = FALSE, ce = FALSE,
+          masking = ~ Y1 + Y2, metrics = "auc")
+  testthat::expect_equal(nrow(m$metrics), 2 * 3)
 })
