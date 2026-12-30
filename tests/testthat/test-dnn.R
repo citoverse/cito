@@ -385,3 +385,48 @@ testthat::test_that("metrics for classification, counts and masked models", {
           masking = ~ Y1 + Y2, metrics = "auc")
   testthat::expect_equal(nrow(m$metrics), 2 * 3)
 })
+
+
+testthat::test_that("NA cells: tuning, continue_training on new data, PDP, transformed responses, custom per-row losses", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(9)
+  n = 150
+  d = data.frame(a = rnorm(n), b = rnorm(n))
+  d$y1 = exp(d$a + rnorm(n, sd = 0.3))
+  d$y2 = d$b + rnorm(n)
+  dn = d
+  dn$y2[1] = NA
+  m = dnn(cbind(y1, y2) ~ a + b, data = dn, loss = "mse", epochs = 2L, lr = tune(0.001, 0.01), tuning = config_tuning(steps = 2L, CV = 3L), verbose = FALSE, plot = FALSE)
+  testthat::expect_true(all(is.finite(m$tuning$test)))
+  m0 = dnn(cbind(y1, y2) ~ a + b, data = d, loss = "mse", epochs = 1L, verbose = FALSE, plot = FALSE)
+  m1 = continue_training(m0, data = dn, epochs = 1L, verbose = FALSE)
+  testthat::expect_true(is.finite(tail(m1$losses$train_l, 1)))
+  testthat::expect_equal(nrow(m1$data$X), n)
+  testthat::expect_error(PDP(m, plot = FALSE), NA)
+  dl = dn
+  dl$y1[2] = NA
+  ml = dnn(cbind(log(y1), y2) ~ a + b, data = dl, loss = "mse", epochs = 2L, verbose = FALSE, plot = FALSE)
+  testthat::expect_true(all(is.finite(ml$losses$train_l)))
+  testthat::expect_false(any(is.infinite(ml$data$Y)))
+  per_row = function(pred, true) ((pred - true)^2)$sum(2)
+  testthat::expect_error(dnn(cbind(y1, y2) ~ a + b, data = dn, loss = per_row, epochs = 1L, verbose = FALSE, plot = FALSE), "one value per observation and response")
+  testthat::expect_error(dnn(cbind(y1, y2) ~ a + b, data = dn, loss = stats::gaussian(), epochs = 1L, verbose = FALSE, plot = FALSE), NA)
+})
+
+
+testthat::test_that("tuning scores folds from the linear predictor, so mvp is not shrunk by the marginal invlink", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(10)
+  n = 200
+  X = matrix(rnorm(n * 2), n, 2)
+  z = rnorm(n)
+  Y = 1 * (outer(X[, 1], c(1, -1, 0.5, 1)) + outer(z, c(1.5, 1.5, -1.5, 0)) + matrix(rnorm(n * 4), n) > 0)
+  m = dnn(X = X, Y = Y, loss = "mvp", epochs = 20L, lr = 0.02, verbose = FALSE, plot = FALSE)
+  Yt = torch::torch_tensor(Y, dtype = torch::torch_float32())
+  torch::torch_manual_seed(1L)
+  direct = as.numeric(m$loss(torch::torch_tensor(predict(m, type = "link"), dtype = torch::torch_float32()), Yt)$sum())
+  torch::torch_manual_seed(1L)
+  testthat::expect_equal(fold_loss(m, X, Yt, NULL, "cpu"), direct, tolerance = 1e-4)
+})

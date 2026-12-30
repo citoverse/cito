@@ -90,6 +90,9 @@ a model of class citodnn, citodnnBootstrap, citocnn or citommn created by \code{
 \description{
 If the training/validation loss is still decreasing at the end of the training, it is often a sign that the NN has not yet converged. You can use this function to continue training instead of re-training the entire model.
 }
+\details{
+Everything else is taken from the original fit: the loss and its parameters, the data augmentation of \code{\link{cnn}} and \code{\link{mmn}}, \code{metrics}, and for masked models the masking and, on the original data, the fixed validation mask (new data get a new one). Rows with \code{NA} in the response are kept as in the original fit (see "Missing values" in \code{\link{dnn}}); new data with \code{NA} in some responses are scored on their observed cells even if the original data had none. Losses and metrics of the new epochs are appended to \code{losses} and \code{metrics}.
+}
 \examples{
 \donttest{
 if(torch::torch_is_installed()){

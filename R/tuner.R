@@ -39,6 +39,8 @@ tune = function(lower = NULL, upper = NULL, fixed = NULL, additional = NULL, val
 #' @return A list with the tuning settings, passed to the \code{tuning} argument of \code{\link{dnn}}.
 #'
 #' @details
+#' Every fold is scored with the loss of the model on its held-out rows, summed over the rows, from the linear predictor. Cells with \code{NA} in the response are not scored. For a \code{dnn()} whose responses are also inputs (\code{masking}), the held-out rows get one random mask from the training scheme, the same for every tuning step; the visible responses are given to \code{predict()} and only the hidden cells are scored.
+#'
 #' Note that hyperparameter tuning can be expensive. We have implemented an option to parallelize hyperparameter tuning, including parallelization over one or more GPUs (the hyperparameter evaluation is parallelized, not the CV). This can be especially useful for small models. For example, if you have 4 GPUs, 20 CPU cores, and 20 steps (random samples from the random search), you could run `dnn(..., device="cuda",lr = tune(), batchsize=tune(), tuning=config_tuning(parallel=20, NGPU=4)', which will distribute 20 model fits across 4 GPUs, so that each GPU will process 5 models (in parallel).
 #'
 #'
@@ -59,29 +61,30 @@ config_tuning = function(CV = 5, steps = 10, parallel = FALSE, NGPU = 1, cancel 
 
 
 # a NA loss is an expected outcome for some tuning steps, which are scored as failed instead
-# Summed loss of a held-out fold. With the response as input, each row gets one random mask from the training
-# scheme, the visible responses are given to predict(), and only the hidden cells are scored.
-fold_loss = function(m, newdata, Y, weights, device) {
-  loss = m$loss
+# Summed loss of a held-out fold, from the linear predictor (link(invlink(eta)) is not eta for mvp). With the
+# response as input, each row gets one random mask from the training scheme, the same for every tuning step
+# (seed per fold), the visible responses are given to predict(), and only the hidden cells are scored.
+fold_loss = function(m, newdata, Y, weights, device, seed = NULL) {
+  loss = na_loss(m$loss, as.matrix(Y$cpu()))
   ms = m$model_properties$masking
   if(is.null(ms) || length(ms$resp) == 0) {
-    pred = stats::predict(m, newdata = newdata, type = "response")
-    eta = torch::torch_tensor(loss$link(torch::torch_tensor(pred, dtype = torch::torch_float32(), device = "cpu")), dtype = torch::torch_float32(), device = device)
+    eta = torch::torch_tensor(stats::predict(m, newdata = newdata, type = "link"), dtype = torch::torch_float32(), device = device)
     l = if(is.null(weights)) loss(eta, Y$to(device = device)) else loss(eta, Y$to(device = device), torch::torch_tensor(weights, device = device))
     return(as.numeric(l$sum()$cpu()))
   }
   Y = as.matrix(Y$cpu())
-  hidden = response_validation_mask(Y, seq_len(nrow(Y)), ms)$mask
+  draw = function() response_validation_mask(Y, seq_len(nrow(Y)), ms)$mask
+  hidden = if(is.null(seed)) draw() else with_seed(seed, draw())
   given = Y[, ms$resp, drop = FALSE]
   given[hidden] = NA
   colnames(given) = ms$responses[ms$resp]
-  pred = stats::predict(m, newdata = newdata, Y = given, type = "response")
+  eta = stats::predict(m, newdata = newdata, Y = given, type = "link")
   scored = matrix(TRUE, nrow(Y), ncol(Y))
   scored[, ms$resp] = hidden
   scored = scored & !is.na(Y)
-  pred[!scored] = 0.5
+  eta[!scored] = 0
   inner = cell_loss(loss)
-  l = as.matrix(torch::with_no_grad(inner(inner$link(torch::torch_tensor(pred, dtype = torch::torch_float32())), torch::torch_tensor(replace(Y, is.na(Y), 0), dtype = torch::torch_float32()))))
+  l = as.matrix(torch::with_no_grad(inner(torch::torch_tensor(eta, dtype = torch::torch_float32()), torch::torch_tensor(replace(Y, is.na(Y), 0), dtype = torch::torch_float32()))))
   sum(l[scored])
 }
 
@@ -121,6 +124,8 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
     set = set[as.integer((tuning$blocking))]
     test_indices = lapply(unique(set), function(s) which(set == s, arr.ind = TRUE))
   }
+
+  for(k in seq_along(test_indices)) attr(test_indices[[k]], "seed") = sample.int(.Machine$integer.max, 1L)
 
   steps = tuning$steps
   tune_df = tibble::tibble(steps = 1:steps, test = 0, train = 0, models =  NA)
@@ -175,7 +180,7 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
             tune_df$test[i] = Inf
             break
           } else {
-            tune_df$test[i] = tune_df$test[i] + fold_loss(m, data[cv,,drop=FALSE], Y_torch[cv], if(is.null(weights)) NULL else weights[cv, , drop = FALSE], device)
+            tune_df$test[i] = tune_df$test[i] + fold_loss(m, data[cv,,drop=FALSE], Y_torch[cv], if(is.null(weights)) NULL else weights[cv, , drop = FALSE], device, attr(cv, "seed"))
           }
         }
       pb$tick(tokens = list(hp = format_hp, test_loss = round(tune_df$test[i], digits = 3)))
@@ -244,7 +249,7 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
           tune_df$test[i] = Inf
           break
         } else {
-          tune_df$test[i] = tune_df$test[i] + fold_loss(m, data[cv,,drop=FALSE], Y_torch[cv], if(is.null(weights)) NULL else weights[cv, , drop = FALSE], device)
+          tune_df$test[i] = tune_df$test[i] + fold_loss(m, data[cv,,drop=FALSE], Y_torch[cv], if(is.null(weights)) NULL else weights[cv, , drop = FALSE], device, attr(cv, "seed"))
         }
       }
       return(tune_df[i,])

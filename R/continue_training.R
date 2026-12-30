@@ -3,6 +3,9 @@
 #' @description
 #' If the training/validation loss is still decreasing at the end of the training, it is often a sign that the NN has not yet converged. You can use this function to continue training instead of re-training the entire model.
 #'
+#' @details
+#' Everything else is taken from the original fit: the loss and its parameters, the data augmentation of \code{\link{cnn}} and \code{\link{mmn}}, \code{metrics}, and for masked models the masking and, on the original data, the fixed validation mask (new data get a new one). Rows with \code{NA} in the response are kept as in the original fit (see "Missing values" in \code{\link{dnn}}); new data with \code{NA} in some responses are scored on their observed cells even if the original data had none. Losses and metrics of the new epochs are appended to \code{losses} and \code{metrics}.
+#'
 #'
 #' @param model a model created by \code{\link{dnn}}, \code{\link{cnn}} or \code{\link{mmn}}
 #' @param ... class-specific arguments
@@ -77,6 +80,7 @@ continue_training.citodnn <- function(model,
   weights_r = weights
 
   X <- torch::torch_tensor(X, dtype = torch::torch_float32())
+  model$loss <- na_loss(model$loss, as.matrix(Y))
   Y <- format_Y_na(model$loss, Y)
   if(!is.null(Z)) Z = torch::torch_tensor(Z, dtype=torch::torch_long())
 
@@ -260,6 +264,7 @@ continue_training.citocnn <- function(model,
   Y_r = Y
   weights_r = weights
   m <- model$model_properties$masking
+  model$loss <- na_loss(model$loss, as.matrix(Y))
   Y <- format_Y_na(model$loss, Y)
 
   if(new_validation_split) check_raster_newdata(X, model$data$X, model$model_properties$input)
@@ -379,6 +384,7 @@ continue_training.citommn <- function(model,
   })
 
   Y_raw <- Y
+  model$loss <- na_loss(model$loss, as.matrix(Y))
   Y <- format_Y_na(model$loss, Y)
 
   if(is.null(weights) && !new_validation_split) weights <- model$data$weights

@@ -10,6 +10,7 @@ sim_mask = function(n = 300, S = 5) {
 }
 
 test_that("dnn() with masked predictors keeps NA rows and works through the S3 surface", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   d = sim_mask()
   dat = data.frame(y = d$y, d$env)
@@ -36,6 +37,7 @@ test_that("dnn() with masked predictors keeps NA rows and works through the S3 s
 })
 
 test_that("NA of masked columns stays with its row whatever the row names, and NA responses are not scored", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   d = sim_mask()
   Y = d$Y
@@ -58,6 +60,7 @@ test_that("NA of masked columns stays with its row whatever the row names, and N
 })
 
 test_that("a response given as input is scored only where hidden, and hidden values do not reach the prediction", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   d = sim_mask()
   fit = dnn(X = d$env, Y = d$Y, loss = "bernoulli", masking = ~ ., epochs = 3L, validation = 0.2, plot = FALSE, verbose = FALSE)
@@ -83,6 +86,7 @@ test_that("a response given as input is scored only where hidden, and hidden val
 })
 
 test_that("predict() of a dnn() with the response as input conditions on Y", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   d = sim_mask()
   fit = dnn(X = d$env, Y = d$Y, loss = "bernoulli", masking = ~ sp1 + sp2 + sp3, epochs = 3L, plot = FALSE, verbose = FALSE)
@@ -110,6 +114,7 @@ test_that("predict() of a dnn() with the response as input conditions on Y", {
 })
 
 test_that("dnn() masking refuses what it cannot do", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   d = sim_mask()
   dat = data.frame(d$env, f = factor(sample(letters[1:3], 300, TRUE)), y = d$y)
@@ -129,6 +134,7 @@ test_that("dnn() masking refuses what it cannot do", {
 })
 
 test_that("mmn() hides whole modalities, and NA rows of a masked modality are unknown", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   d = sim_mask()
   img = array(rnorm(300 * 4 * 4), c(300, 1, 4, 4))
@@ -164,6 +170,7 @@ test_that("mmn() hides whole modalities, and NA rows of a masked modality are un
 
 
 test_that("a masked dnn() keeps the own lambda of embeddings and fixed effects", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(1)
   d = data.frame(y = rnorm(100), x = rnorm(100), w = rnorm(100), g = factor(sample(letters[1:4], 100, TRUE)))
@@ -177,6 +184,7 @@ test_that("a masked dnn() keeps the own lambda of embeddings and fixed effects",
 })
 
 test_that("simulate(), logLik(), residuals(), intervals and permutation importance work with the response as input", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(2)
   X = matrix(rnorm(400), 200, 2, dimnames = list(NULL, c("a", "b")))
@@ -206,6 +214,7 @@ mmn_species = function(n, loading, seed) {
 }
 
 test_that("mmn() with the response as input predicts a species better given the others, and masks single predictors", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   skip_if_not_extended()
   d = mmn_species(1500, 2, 1)
@@ -232,6 +241,7 @@ test_that("mmn() with the response as input predicts a species better given the 
 })
 
 test_that("mmn() masking of predictors and responses works through the S3 surface and refuses what it cannot do", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   d = mmn_species(200, 1, 2)
   d$Y[sample(length(d$Y), 40)] = NA
@@ -260,6 +270,7 @@ test_that("mmn() masking of predictors and responses works through the S3 surfac
 })
 
 test_that("cnn() with the response as input works through the S3 surface and refuses what it cannot do", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   d = mmn_species(200, 1, 3)
   d$Y[sample(length(d$Y), 40)] = NA
@@ -293,6 +304,7 @@ test_that("cnn() with the response as input works through the S3 surface and ref
 })
 
 test_that("cnn() with the response as input predicts a species better given the others, also after transfer()", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   skip_if_not_extended()
   d = mmn_species(1500, 2, 1)
@@ -317,6 +329,7 @@ test_that("cnn() with the response as input predicts a species better given the 
 })
 
 test_that("masking works with bootstrap and with hyperparameter tuning", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   d = sim_mask(n = 150)
   Yg = d$Y
@@ -335,4 +348,53 @@ test_that("masking works with bootstrap and with hyperparameter tuning", {
   # a fold is scored on the hidden cells only: the given responses do not enter the score
   fl = fold_loss(m, d$env[1:50, ], torch::torch_tensor(d$Y[1:50, ]), NULL, "cpu")
   expect_true(is.finite(fl) && fl > 0)
+})
+
+test_that("the validation loss is the pooled mean over the scored cells, also with NA in a response that is not an input", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(2)
+  n = 400
+  d = data.frame(a = rnorm(n), b = rnorm(n))
+  d$y1 = d$a + rnorm(n, sd = 0.5)
+  d$y2 = d$b + rnorm(n, sd = 0.5)
+  d$y3 = d$a - d$b + rnorm(n, sd = 0.5)
+  d$y3[sample(n, 200)] = NA
+  f = dnn(cbind(y1, y2, y3) ~ a + b, data = d, loss = "mse", epochs = 3L, validation = 0.3, masking = ~ y1 + y2, batchsize = 50L, verbose = FALSE, plot = FALSE)
+  v = f$data$validation
+  vh = f$data$val_hidden[v, , drop = FALSE]
+  given = as.matrix(d[v, c("y1", "y2")])
+  given[vh] = NA
+  f$use_model_epoch = "last"
+  pv = predict(f, newdata = d[v, ], Y = given)
+  Yv = as.matrix(d[v, c("y1", "y2", "y3")])
+  scored = cbind(vh, !is.na(Yv[, 3]))
+  expect_equal(tail(f$losses$valid_l, 1), mean(((pv - Yv)^2)[scored]), tolerance = 1e-4)
+})
+
+test_that("masked predictors alone keep the training scheme in the validation mask", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(3)
+  n = 2000
+  d = data.frame(a = rnorm(n), b = rnorm(n), c = rnorm(n))
+  d$y = d$a + d$b + rnorm(n)
+  f = dnn(y ~ ., data = d, masking = ~ a + b, epochs = 1L, validation = 0.5, verbose = FALSE, plot = FALSE)
+  vh = f$data$val_hidden[f$data$validation, , drop = FALSE]
+  expect_equal(length(f$data$validation), n / 2)
+  # p ~ U(0,1) per row: half of the cells hidden, a third of the rows with nothing hidden
+  expect_equal(mean(vh), 0.5, tolerance = 0.05)
+  expect_equal(mean(rowSums(vh) == 0), 1 / 3, tolerance = 0.05)
+})
+
+test_that("metrics of a response-as-input model score only hidden cells", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  d = sim_mask()
+  fit = dnn(X = d$env, Y = d$Y, loss = "bernoulli", masking = ~ ., epochs = 1L, validation = 0.3, metrics = "logloss", verbose = FALSE, plot = FALSE)
+  hidden = matrix(c(TRUE, FALSE, FALSE, TRUE), 2, 2)
+  out = list(pred = torch::torch_zeros(2, 2), hidden = torch::torch_tensor(hidden))
+  b = metric_batch(fit, out, torch::torch_ones(2, 2))
+  expect_equal(is.na(b$true), !hidden)
+  expect_true(all(is.finite(fit$metrics$value)))
 })

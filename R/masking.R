@@ -56,7 +56,8 @@ get_X_Y_masked = function(formula, X, Y, data, vars) {
   out$X = from_sentinel(out$X, vars$pred, NaN)
   if(length(vars$pred) && any(is.infinite(out$X)))
     stop("A masked predictor also enters a transformed term or an interaction; mask only predictors that enter as plain terms.", call. = FALSE)
-  if(!is.null(out$Y) && !is.null(dim(out$Y))) out$Y = from_sentinel(out$Y, vars$resp)
+  # a transformed response such as log(y) has another column name, so every sentinel goes
+  if(!is.null(out$Y) && !is.null(dim(out$Y)) && length(vars$resp)) out$Y[is.infinite(out$Y)] = NA
   if(!is.null(out$data)) out$data = from_sentinel(out$data, c(vars$pred, vars$resp))
   out
 }
@@ -133,7 +134,8 @@ dnn_validation_mask = function(X, Y, valid, masking) {
   C = cbind(X[, masking$pred, drop = FALSE], as.matrix(Y)[, masking$resp, drop = FALSE])
   k = ncol(C)
   if(k == 0 || is.null(valid)) return(list(mask = matrix(FALSE, nrow(C), k), valid = valid))
-  draw_validation_mask(C, valid, list(always = rep(FALSE, k), random = rep(TRUE, k)))
+  draw_validation_mask(C, valid, list(always = rep(FALSE, k), random = rep(TRUE, k)),
+                       scored = c(rep(FALSE, length(masking$pred)), rep(TRUE, length(masking$resp))))
 }
 
 set_dnn_eval_scale = function(object) {
@@ -142,7 +144,7 @@ set_dnn_eval_scale = function(object) {
   vh = object$data$val_hidden[, length(m$pred) + seq_along(m$resp), drop = FALSE]
   object$loss$eval_scale = if(is.null(v)) NULL else
     c(batches = ceiling(length(v) / object$training_properties$batchsize),
-      cells = sum(vh[v, ]) + length(v) * (m$n_y - length(m$resp)))
+      cells = sum(vh[v, ]) + observed_cells(object$data$Y, v, m))
   invisible(object)
 }
 
@@ -327,18 +329,35 @@ response_validation_mask = function(Y, valid, masking) {
 }
 
 # The loss of a model with the response as input: elementwise, unweighted, scored on hidden cells only.
-elementwise_loss = function(loss) is.function(loss) || loss[1] %in% c("mse", "mae", "gaussian", "bernoulli", "poisson", "nbinom")
+elementwise_loss = function(loss) {
+  if(is.function(loss)) return(TRUE)
+  if(inherits(loss, "family")) return(loss$family %in% c("gaussian", "poisson"))
+  loss[1] %in% c("mse", "mae", "gaussian", "bernoulli", "poisson", "nbinom")
+}
+
+elementwise_classes = c("custom loss", "mean squared error loss", "mean absolute error loss", "gaussian loss", "bernoulli loss", "poisson loss", "negative binomial loss")
+
+# a loss fitted without NA that meets NA later (tuning folds, continue_training on new data) skips them as well
+na_loss = function(loss, Y) {
+  if(!anyNA(Y) || inherits(loss, "masked_loss") || NCOL(Y) < 2 || !inherits(loss, elementwise_classes)) return(loss)
+  masked_loss(loss)
+}
 
 # NA cells of an elementwise loss are not scored, so a row keeps its observed responses; a joint loss needs complete rows
 response_loss = function(loss, Y, custom_parameters, baseloss, weights) {
   if(!anyNA(Y)) return(get_loss(loss, Y, custom_parameters, baseloss, weights))
   if(!elementwise_loss(loss)) stop("NA in the response is possible only with an elementwise loss (mse, mae, gaussian, bernoulli, poisson, nbinom or a function); remove the rows with NA first.", call. = FALSE)
-  masked_loss(masked_inner_loss(loss, as.matrix(Y), custom_parameters, baseloss, weights))
+  inner = masked_inner_loss(loss, as.matrix(Y), custom_parameters, baseloss, weights)
+  if(is.function(loss)) {
+    d = dim(torch::with_no_grad(inner(torch::torch_zeros(c(2L, ncol(Y))), torch::torch_zeros(c(2L, ncol(Y))))))
+    if(!identical(as.integer(d), c(2L, ncol(Y)))) stop("NA in the response needs a custom loss that returns one value per observation and response (n x responses), so that NA cells can be skipped; remove the rows with NA first.", call. = FALSE)
+  }
+  masked_loss(inner)
 }
 
 response_input_loss = function(loss, Y, custom_parameters, baseloss, weights) {
   if(!is.null(weights)) stop("weights are not supported when the response is given as input.", call. = FALSE)
-  if(!(is.function(loss) || loss %in% c("mse", "mae", "gaussian", "bernoulli", "poisson", "nbinom")))
+  if(!elementwise_loss(loss))
     stop("With the response as input the loss must be elementwise: mse, mae, gaussian, bernoulli, poisson, nbinom or a function.", call. = FALSE)
   masked_loss(masked_inner_loss(loss, as.matrix(Y), custom_parameters, baseloss))
 }
@@ -346,11 +365,15 @@ response_input_loss = function(loss, Y, custom_parameters, baseloss, weights) {
 set_response_eval_scale = function(object) {
   v = object$data$validation
   m = object$model_properties$masking
+  Y = if(!is.null(object$data$Y)) object$data$Y else eval(object$call$formula[[2]], envir = object$data$dataList)
   object$loss$eval_scale = if(is.null(v)) NULL else
     c(batches = ceiling(length(v) / object$training_properties$batchsize),
-      cells = sum(object$data$resp_hidden[v, ]) + length(v) * (m$n_y - length(m$resp)))
+      cells = sum(object$data$resp_hidden[v, ]) + observed_cells(Y, v, m))
   invisible(object)
 }
+
+# responses that are not inputs are scored wherever they are observed
+observed_cells = function(Y, rows, m) sum(!is.na(as.matrix(Y)[rows, setdiff(seq_len(m$n_y), m$resp), drop = FALSE]))
 
 print_masking = function(m) {
   if(is.null(m)) return(invisible(NULL))
@@ -439,20 +462,24 @@ masked_loss = torch::nn_module(
 
 # One mask per validation row, drawn once from the training scheme; a row that drew nothing to score
 # is redrawn, and a row that can never have a hidden cell leaves the validation set.
-draw_validation_mask = function(Y, valid, masking) {
+# `scored` marks the columns whose hidden cells enter the loss (responses); only they force a redraw, and a row
+# without any of them is left out. Masked predictors alone keep the plain draw of the training scheme.
+draw_validation_mask = function(Y, valid, masking, scored = rep(TRUE, ncol(Y))) {
   m = matrix(FALSE, nrow(Y), ncol(Y))
   if(is.null(valid)) return(list(mask = m, valid = NULL))
   obs = !is.na(Y)
   can = obs & matrix(masking$always | masking$random, nrow(Y), ncol(Y), byrow = TRUE)
-  empty = rowSums(can[valid, , drop = FALSE]) == 0
-  if(any(empty)) message(sum(empty), " validation rows without any cell that could be hidden are left out of the validation set.")
-  valid = valid[!empty]
+  if(any(scored)) {
+    empty = rowSums(can[valid, scored, drop = FALSE]) == 0
+    if(any(empty)) message(sum(empty), " validation rows without any cell that could be hidden are left out of the validation set.")
+    valid = valid[!empty]
+  }
   todo = valid
   while(length(todo) > 0) {
     k = length(todo)
     rnd = matrix(stats::runif(k * ncol(Y)), k) < stats::runif(k)
     m[todo, ] = can[todo, , drop = FALSE] & (matrix(masking$always, k, ncol(Y), byrow = TRUE) | (matrix(masking$random, k, ncol(Y), byrow = TRUE) & rnd))
-    todo = todo[rowSums(m[todo, , drop = FALSE]) == 0]
+    todo = if(any(scored)) todo[rowSums(m[todo, scored, drop = FALSE]) == 0] else integer(0)
   }
   list(mask = m, valid = valid)
 }

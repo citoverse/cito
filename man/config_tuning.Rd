@@ -42,5 +42,7 @@ A list with the tuning settings, passed to the \code{tuning} argument of \code{\
 Config hyperparameter tuning
 }
 \details{
+Every fold is scored with the loss of the model on its held-out rows, summed over the rows, from the linear predictor. Cells with \code{NA} in the response are not scored. For a \code{dnn()} whose responses are also inputs (\code{masking}), the held-out rows get one random mask from the training scheme, the same for every tuning step; the visible responses are given to \code{predict()} and only the hidden cells are scored.
+
 Note that hyperparameter tuning can be expensive. We have implemented an option to parallelize hyperparameter tuning, including parallelization over one or more GPUs (the hyperparameter evaluation is parallelized, not the CV). This can be especially useful for small models. For example, if you have 4 GPUs, 20 CPU cores, and 20 steps (random samples from the random search), you could run `dnn(..., device="cuda",lr = tune(), batchsize=tune(), tuning=config_tuning(parallel=20, NGPU=4)', which will distribute 20 model fits across 4 GPUs, so that each GPU will process 5 models (in parallel).
 }
