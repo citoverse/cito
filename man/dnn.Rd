@@ -174,6 +174,10 @@ We support loss functions and likelihoods for different tasks:\tabular{llll}{
 }
 }
 
+\section{Missing values}{
+With several response columns and an elementwise loss (mse, mae, gaussian, bernoulli, poisson, nbinom or a custom function), \code{NA} in a response is not scored: the loss, the baseline loss and \code{logLik()} use the observed cells, and the row stays in the training data with its observed responses. \code{residuals()} returns \code{NA} for those cells. The joint losses (cross-entropy, multinomial, clogit, mvp) and binomial cannot score part of a row, so rows with \code{NA} in the response are removed, as are rows with \code{NA} in a predictor that is not masked (see the section on masking); a message gives the number of removed rows. To remove all incomplete rows as in cito <= 1.3, use \code{data[complete.cases(data), ]} before fitting. In \code{cnn()} and \code{mmn()}, \code{NA} in the response needs an elementwise loss.
+}
+
 \section{Additional structures in the formula}{
 Two special terms change how predictors enter the model:\tabular{llll}{
    Structure \tab Syntax \tab What it does \tab Typical use \cr

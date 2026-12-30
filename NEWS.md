@@ -1,6 +1,7 @@
 # cito 1.4 (development)
 
 ## Changed behaviour
+* NA in a response is no longer a reason to drop the row: with several response columns and an elementwise loss (mse, mae, gaussian, bernoulli, poisson, nbinom, custom), `dnn()`, `cnn()` and `mmn()` score only the observed cells, so a site with one unsurveyed species keeps its other species. Before, `dnn()` removed the whole row without a message (1.7 % NA cells removed 31 % of the rows in one example) and `cnn()` stopped. Rows that are still removed (NA in a predictor, NA with a joint loss) are reported with a message. Old results are reproduced with `complete.cases()` before fitting. Tuning, bootstrap and `continue_training()` keep the rows as well.
 * `predict(type = "response")` of an mvp model returns the marginal occurrence probability, `Phi(eta / sqrt(1 + |L_j|^2))` with the latent factors integrated out, instead of the probability at latent factors of zero, which was too extreme for species with large loadings (in one simulation the RMSE to the true probability fell from 0.168 to 0.042). Everything computed on the response scale changes with it (log-loss, calibration); per-species AUC and `type = "class"` do not.
 
 ## New features

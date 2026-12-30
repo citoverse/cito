@@ -66,7 +66,7 @@ continue_training.citodnn <- function(model,
   if(!is.null(weights) && is.vector(weights)) weights <- matrix(weights, ncol = 1L)
 
   if(!is.null(data)) data = prepare_newdata(model, data)
-  tmp_data = get_X_Y_masked(model$old_formula, X, Y, data, model$model_properties$masking$vars)
+  tmp_data = get_X_Y_masked(model$old_formula, X, Y, data, if(is.null(model$data$keep_vars)) model$model_properties$masking$vars else model$data$keep_vars)
   X = tmp_data$X
   Y = tmp_data$Y
   Z = tmp_data$Z
@@ -259,7 +259,7 @@ continue_training.citocnn <- function(model,
   Y_r = Y
   weights_r = weights
   m <- model$model_properties$masking
-  Y <- if(is.null(m)) model$loss$format_Y(Y) else format_Y_na(model$loss, Y)
+  Y <- format_Y_na(model$loss, Y)
 
   if(new_validation_split) check_raster_newdata(X, model$data$X, model$model_properties$input)
 

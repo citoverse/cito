@@ -236,6 +236,50 @@ testthat::test_that("embeddings are returned without the inverse link", {
 })
 
 
+testthat::test_that("NA cells of several responses are not scored and the rows stay", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(2)
+  torch::torch_manual_seed(2L)
+  n = 120
+  d = data.frame(a = rnorm(n), b = rnorm(n))
+  Y = sapply(1:5, function(j) rbinom(n, 1, plogis(d$a)))
+  colnames(Y) = paste0("sp", 1:5)
+  na = cbind(sample(n, 30, TRUE), sample(5, 30, TRUE))
+  Y[na] = NA
+  m = dnn(X = as.matrix(d), Y = Y, loss = "bernoulli", epochs = 2L, validation = 0.2, verbose = FALSE, plot = FALSE)
+  testthat::expect_equal(nrow(m$data$X), n)
+  testthat::expect_true(all(is.finite(c(m$losses$train_l, m$losses$valid_l))))
+  # the loss is the mean over the observed cells only
+  eta = matrix(rnorm(n * 5), n, 5)
+  p = plogis(eta)
+  obs = !is.na(Y)
+  manual = -mean((Y * log(p) + (1 - Y) * log(1 - p))[obs])
+  testthat::expect_equal(as.numeric(m$loss(torch::torch_tensor(eta), format_Y_na(m$loss, Y))$mean()), manual, tolerance = 1e-5)
+  testthat::expect_equal(dim(predict(m)), c(n, 5L))
+  testthat::expect_true(is.finite(logLik(m)))
+  testthat::expect_equal(as.vector(is.na(residuals(m))), as.vector(is.na(Y[-m$data$validation, ])))
+  testthat::expect_equal(nrow(continue_training(m, epochs = 1L, verbose = FALSE)$data$X), n)
+  dd = cbind(d, Y)
+  testthat::expect_equal(nrow(dnn(cbind(sp1, sp2, sp3) ~ a + b, data = dd, loss = "poisson", epochs = 1L, verbose = FALSE, plot = FALSE)$data$X), n)
+  dd$a[1] = NA
+  testthat::expect_message(m2 <- dnn(cbind(sp1, sp2) ~ a + b, data = dd, loss = "bernoulli", epochs = 1L, verbose = FALSE, plot = FALSE), "1 of 120 rows contain NA")
+  testthat::expect_equal(nrow(m2$data$X), n - 1L)
+  # joint losses cannot score part of a row
+  testthat::expect_message(m3 <- dnn(X = as.matrix(d), Y = Y, loss = "mvp", epochs = 1L, verbose = FALSE, plot = FALSE), "rows contain NA and were removed")
+  testthat::expect_equal(nrow(m3$data$X), sum(stats::complete.cases(Y)))
+  testthat::expect_error(dnn(X = as.matrix(d), Y = Y, loss = "bernoulli", epochs = 2L, lr = tune(0.001, 0.01), tuning = config_tuning(steps = 2L, CV = 2L), verbose = FALSE, plot = FALSE), NA)
+  testthat::expect_error(dnn(X = as.matrix(d), Y = Y, loss = "bernoulli", epochs = 1L, bootstrap = 2L, verbose = FALSE, plot = FALSE), NA)
+  img = array(runif(n * 36), c(n, 1, 6, 6))
+  arch = create_architecture(conv(2), linear(4))
+  testthat::expect_true(all(is.finite(cnn(img, Y, arch, loss = "bernoulli", epochs = 1L, verbose = FALSE, plot = FALSE)$losses$train_l)))
+  testthat::expect_error(cnn(img, Y, arch, loss = "mvp", epochs = 1L, verbose = FALSE, plot = FALSE), "elementwise loss")
+  mm = mmn(Y ~ dnn(~ a + b, data = d) + cnn(X = img, architecture = arch), dataList = list(Y = Y, d = d, img = img),
+           loss = "bernoulli", epochs = 1L, verbose = FALSE, plot = FALSE)
+  testthat::expect_true(all(is.finite(mm$losses$train_l)))
+})
+
+
 testthat::test_that("mvp predicts the marginal occurrence probability", {
   testthat::skip_on_cran()
   skip_if_no_torch()

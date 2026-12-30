@@ -54,7 +54,7 @@ get_X_Y_masked = function(formula, X, Y, data, vars) {
   }
   out = get_X_Y(formula, X, Y, data)
   out$X = from_sentinel(out$X, vars$pred, NaN)
-  if(any(is.infinite(out$X)))
+  if(length(vars$pred) && any(is.infinite(out$X)))
     stop("A masked predictor also enters a transformed term or an interaction; mask only predictors that enter as plain terms.", call. = FALSE)
   if(!is.null(out$Y) && !is.null(dim(out$Y))) out$Y = from_sentinel(out$Y, vars$resp)
   if(!is.null(out$data)) out$data = from_sentinel(out$data, c(vars$pred, vars$resp))
@@ -121,8 +121,7 @@ response_input = function(Y, columns, responses, n) {
   out
 }
 
-# NA remain only in response columns given as input (rows with other NA are dropped): NaN there,
-# unknown in the input and never scored
+# NA in the response becomes NaN: never scored, and unknown where the response is also an input
 format_Y_na = function(loss, Y) {
   if(!anyNA(Y)) return(loss$format_Y(Y))
   Yt = loss$format_Y(replace(Y, is.na(Y), 0))
@@ -328,6 +327,15 @@ response_validation_mask = function(Y, valid, masking) {
 }
 
 # The loss of a model with the response as input: elementwise, unweighted, scored on hidden cells only.
+elementwise_loss = function(loss) is.function(loss) || loss[1] %in% c("mse", "mae", "gaussian", "bernoulli", "poisson", "nbinom")
+
+# NA cells of an elementwise loss are not scored, so a row keeps its observed responses; a joint loss needs complete rows
+response_loss = function(loss, Y, custom_parameters, baseloss, weights) {
+  if(!anyNA(Y)) return(get_loss(loss, Y, custom_parameters, baseloss, weights))
+  if(!elementwise_loss(loss)) stop("NA in the response is possible only with an elementwise loss (mse, mae, gaussian, bernoulli, poisson, nbinom or a function); remove the rows with NA first.", call. = FALSE)
+  masked_loss(masked_inner_loss(loss, as.matrix(Y), custom_parameters, baseloss, weights))
+}
+
 response_input_loss = function(loss, Y, custom_parameters, baseloss, weights) {
   if(!is.null(weights)) stop("weights are not supported when the response is given as input.", call. = FALSE)
   if(!(is.function(loss) || loss %in% c("mse", "mae", "gaussian", "bernoulli", "poisson", "nbinom")))
@@ -379,21 +387,22 @@ dedupe_names = function(x) {
 }
 
 # The cito loss on cells, with an NA-free target and a baseline computed on the observed cells only.
-masked_inner_loss = function(loss, Y, custom_parameters, baseloss) {
+masked_inner_loss = function(loss, Y, custom_parameters, baseloss, weights = NULL) {
   obs = !is.na(Y)
   never = colSums(obs) == 0
   if(any(never)) stop("These responses are never observed, so the network could not learn them: ",
                       paste(utils::head(if(is.null(colnames(Y))) which(never) else colnames(Y)[never], 5), collapse = ", "), call. = FALSE)
   Yf = Y
   Yf[!obs] = 0
-  inner = get_loss(loss, Yf, custom_parameters, baseloss = if(is.null(baseloss)) 0 else baseloss)
+  inner = get_loss(loss, Yf, custom_parameters, baseloss = if(is.null(baseloss)) 0 else baseloss, weights = weights)
   if(is.null(baseloss)) {
     mu = colMeans(Y, na.rm = TRUE)
     mu[!is.finite(mu)] = 0
     if(identical(loss, "bernoulli")) mu = pmin(pmax(mu, 1e-4), 1 - 1e-4)
     if(identical(loss, "poisson") || identical(loss, "nbinom")) mu = pmax(mu, 1e-4)
     pred = inner$link(torch::torch_tensor(matrix(mu, nrow(Y), ncol(Y), byrow = TRUE), dtype = torch::torch_float32()))
-    li = torch::with_no_grad(inner(pred, torch::torch_tensor(Yf, dtype = torch::torch_float32())))
+    Yt = torch::torch_tensor(Yf, dtype = torch::torch_float32())
+    li = torch::with_no_grad(if(is.null(weights)) inner(pred, Yt) else inner(pred, Yt, torch::torch_tensor(as.matrix(weights), dtype = torch::torch_float32())))
     inner$baseloss = mean(as.matrix(li)[obs])
   }
   inner
@@ -411,12 +420,13 @@ masked_loss = torch::nn_module(
   },
   format_Y = function(Y) self$inner$format_Y(Y),
   # unreduced: one value per hidden cell, so cito's $mean() is the pooled loss of a minibatch
-  forward = function(output, target) {
-    # a NaN target (dnn() with NA in a response given as input) is unknown and never scored
+  forward = function(output, target, weights = NULL) {
+    # without masking every cell is scored; a NaN target (NA in the response) is unknown and never scored
+    if(!is.list(output)) output = list(pred = output, hidden = torch::torch_ones_like(output, dtype = torch::torch_bool()))
     hidden = output$hidden$logical_and(torch::torch_isnan(target)$logical_not())
     target = target$nan_to_num(0)
     if(hidden$sum()$item() == 0) return((output$pred * 0)$sum()$view(1L))
-    v = self$inner(output$pred, target)[hidden]
+    v = (if(is.null(weights)) self$inner(output$pred, target) else self$inner(output$pred, target, weights))[hidden]
     # cito averages the means of the validation batches; scaled by (batches x cells in batch / all
     # cells), that average is the pooled mean over the whole validation set
     if(!self$training && !is.null(self$eval_scale))

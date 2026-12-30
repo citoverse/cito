@@ -199,7 +199,7 @@ mmn <- function(formula,
   if(length(masking$resp) > 0) {
     loss_obj <- response_input_loss(loss, Y, custom_parameters, baseloss, weights)
   } else {
-    loss_obj <- get_loss(loss, Y, custom_parameters, baseloss, weights)
+    loss_obj <- response_loss(loss, Y, custom_parameters, baseloss, weights)
   }
   assert_weights_supported(loss, weights)
   baseloss <- loss_obj$baseloss

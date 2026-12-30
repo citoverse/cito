@@ -185,9 +185,9 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
     tune_df = parallel::parLapply(backend, 1:steps, function(i) {
 
       requireNamespace("tibble")
-      loss_obj <- get_loss(loss, Y, parameters$custom_parameters)
+      loss_obj <- response_loss(loss, Y, parameters$custom_parameters, NULL, weights)
 
-      Y_torch <- loss_obj$format_Y(Y)
+      Y_torch <- format_Y_na(loss_obj, Y)
 
       if(NGPU > 1) {
         # who am I

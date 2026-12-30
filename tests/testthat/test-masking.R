@@ -283,7 +283,8 @@ test_that("cnn() with the response as input works through the S3 surface and ref
   fit2 = do.call(cnn, modifyList(sub, list(Y = replace(d$Y, is.na(d$Y), 0L))))
   expect_equal(fit2$model_properties$masking$resp, c(2L, 4L))
   expect_true(all(is.na(predict(fit2, Y = d$Y[, c("sp2", "sp4")])[, c(2, 4)][!is.na(d$Y[, c(2, 4)])])))
-  expect_error(do.call(cnn, sub), "only in response columns given as input")
+  # NA in a response that is not an input is not scored
+  expect_true(all(is.finite(do.call(cnn, sub)$losses$train_l)))
   expect_error(do.call(cnn, modifyList(pars, list(masking = ~ b1))), "names response columns only")
   expect_error(do.call(cnn, modifyList(pars, list(Y = d$Y[, 1, drop = FALSE]))), "several response columns")
   expect_error(do.call(cnn, modifyList(pars, list(loss = "mvp"))), "elementwise")

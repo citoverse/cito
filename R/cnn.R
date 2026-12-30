@@ -214,10 +214,9 @@ cnn <- function(X,
   masking <- cnn_masking(masking, Y)
   if(!is.null(masking)) {
     if(!is.null(custom)) stop("'masking' is not available with a custom network.", call. = FALSE)
-    if(anyNA(as.matrix(Y)[, -masking$resp])) stop("NA are allowed only in response columns given as input.", call. = FALSE)
     loss_obj <- response_input_loss(loss, Y, custom_parameters, baseloss, weights)
   } else {
-    loss_obj <- get_loss(loss, Y, custom_parameters, baseloss, weights)
+    loss_obj <- response_loss(loss, Y, custom_parameters, baseloss, weights)
   }
   assert_weights_supported(loss, weights)
   baseloss <- loss_obj$baseloss
@@ -237,7 +236,7 @@ cnn <- function(X,
   }
 
   Y_raw <- Y
-  Y <- if(is.null(masking)) loss_obj$format_Y(Y) else format_Y_na(loss_obj, Y)
+  Y <- format_Y_na(loss_obj, Y)
   if(from_folder && dim(Y)[1] != length(X)) stop(paste0("Y (", dim(Y)[1], ") has to have an equal number of samples as X (", length(X), ")."), call. = FALSE)
   # a batchsize of 0 gives a dataloader of length Inf that yields empty batches forever
   if(is.null(batchsize)) batchsize = max(1L, round(0.1*dim(Y)[1]))

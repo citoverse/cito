@@ -78,6 +78,10 @@
 #' | multinomial | Multinomial likelihood | step selection in animal movement models | `factor`/`character` (vector or 1-column matrix/data.frame), or `integer` matrix/data.frame with \eqn{\ge}2 columns |
 #' | clogit | conditional binomial | step selection in animal movement models | `factor`/`character` (vector or 1-column matrix/data.frame), or `integer` matrix/data.frame with \eqn{\ge}2 columns |
 #'
+#' # Missing values
+#'
+#' With several response columns and an elementwise loss (mse, mae, gaussian, bernoulli, poisson, nbinom or a custom function), \code{NA} in a response is not scored: the loss, the baseline loss and \code{logLik()} use the observed cells, and the row stays in the training data with its observed responses. \code{residuals()} returns \code{NA} for those cells. The joint losses (cross-entropy, multinomial, clogit, mvp) and binomial cannot score part of a row, so rows with \code{NA} in the response are removed, as are rows with \code{NA} in a predictor that is not masked (see the section on masking); a message gives the number of removed rows. To remove all incomplete rows as in cito <= 1.3, use \code{data[complete.cases(data), ]} before fitting. In \code{cnn()} and \code{mmn()}, \code{NA} in the response needs an elementwise loss.
+#'
 #' # Additional structures in the formula
 #'
 #' Two special terms change how predictors enter the model:
@@ -399,12 +403,17 @@ dnn <- function(formula = NULL,
   }
 
   checkmate::assert(checkmate::checkNull(masking), checkmate::checkFormula(masking))
-  mask_vars = if(is.null(masking)) NULL else masked_vars(masking, response_names(formula, Y))
+  if(is.character(loss)) loss <- match.arg(loss)
+  responses = response_names(formula, Y)
+  mask_vars = if(is.null(masking)) NULL else masked_vars(masking, responses)
+  # several responses and an elementwise loss: NA cells are not scored, the row stays (rows with NA predictors are removed)
+  keep_vars = if(length(responses) > 1 && elementwise_loss(loss)) list(pred = mask_vars$pred, resp = responses) else mask_vars
+  n_rows = if(!is.null(data)) nrow(data) else if(!is.null(X)) NROW(X) else NA
   # model.matrix() drops rows with NAs, the blocking variable has to follow them as the weights do
   block_by_name = !is.null(bootstrap_blocking_variable) && !is.null(data)
   if(block_by_name) names(bootstrap_blocking_variable) = rownames(data.frame(data))
 
-  tmp_data = get_X_Y_masked(formula, X, Y, data, mask_vars)
+  tmp_data = get_X_Y_masked(formula, X, Y, data, keep_vars)
   old_formula = tmp_data$old_formula
   X = tmp_data$X
   Y = tmp_data$Y
@@ -453,7 +462,7 @@ dnn <- function(formula = NULL,
     return(model_properties)
   }
 
-  if(is.character(loss)) loss <- match.arg(loss)
+  if(!is.na(n_rows) && nrow(X) < n_rows) message(n_rows - nrow(X), " of ", n_rows, " rows contain NA and were removed.")
   if(!is.null(masking)) {
     if((!is.null(bootstrap) && !isFALSE(bootstrap) && bootstrap > 0) || length(tuner) != 0) stop("'masking' cannot be combined with bootstrap or tuning.", call. = FALSE)
     masking = dnn_masking(mask_vars, masking, X, Y, formula)
@@ -461,7 +470,7 @@ dnn <- function(formula = NULL,
   if(!is.null(masking) && length(masking$resp) > 0) {
     loss_obj <- response_input_loss(loss, Y, custom_parameters, baseloss, weights)
   } else {
-    loss_obj <- get_loss(loss, Y, custom_parameters, baseloss, weights)
+    loss_obj <- response_loss(loss, Y, custom_parameters, baseloss, weights)
   }
   assert_weights_supported(loss, weights)
 
@@ -571,7 +580,7 @@ dnn <- function(formula = NULL,
     out$old_formula = old_formula #redundant: see above
     out$loss <- loss_obj
     out$response_column <- response_column #redundant: inferable from old_formula
-    out$data <- list(X = X, Y = as.matrix(Y_torch), data = data, Z = Z) #redundant to save X, Y and Z?
+    out$data <- list(X = X, Y = as.matrix(Y_torch), data = data, Z = Z, keep_vars = keep_vars) #redundant to save X, Y and Z?
     out$data$weights <- weights # stored so continue_training() can reuse them
     out$data$Zlevels <- tmp_data$Zlevels
     out$data$ordered_lvls <- tmp_data$ordered_lvls
