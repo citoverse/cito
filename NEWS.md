@@ -10,6 +10,9 @@
 * cnn(masking = ~ .) gives the response columns as inputs next to the image features (the conditional MLP++ for images, also after transfer()); predict(..., Y = ) conditions on observed species
 * butterflies dataset (55 species at 2609 sites)
 
+## Bug fixes
+* `residuals()` and `fitted()` of an `mmn()` model returned NULL; they now work as for `dnn()`, on the training rows.
+
 # cito 1.3
 
 ## Changed behaviour

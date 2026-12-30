@@ -186,3 +186,20 @@ testthat::test_that("mmn() refuses streams of different length, e.g. after NA ro
   testthat::expect_error(mmn(yc ~ dnn(~ x, data = a) + dnn(~ x, data = a2), dataList = list(yc = yc, a = a, a2 = a),
                              loss = "cross-entropy", epochs = 1L, plot = FALSE, verbose = FALSE), NA)
 })
+
+
+testthat::test_that("residuals() and fitted() of an mmn() use the training rows", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(5)
+  n = 60
+  img = array(runif(n * 36), c(n, 1, 6, 6))
+  env = data.frame(a = rnorm(n))
+  y = rnorm(n)
+  m = mmn(y ~ dnn(~ a, data = env) + cnn(X = img, architecture = create_architecture(conv(2), linear(4))),
+          dataList = list(y = y, env = env, img = img), loss = "gaussian", epochs = 1L, validation = 0.2, verbose = FALSE, plot = FALSE)
+  rows = setdiff(seq_len(n), m$data$validation)
+  testthat::expect_equal(as.vector(fitted(m)), as.vector(predict(m, type = "response"))[rows], tolerance = 1e-6)
+  testthat::expect_equal(as.vector(residuals(m)), y[rows] - as.vector(fitted(m)), tolerance = 1e-6)
+  testthat::expect_length(residuals(m, type = "pearson"), length(rows))
+})

@@ -893,3 +893,18 @@ check_mmn_formula <- function(formula) {
   inner(formula[[3]])
 }
 
+
+#' @rdname residuals.citodnn
+#' @export
+residuals.citommn = function(object, type = c("response", "pearson"), ...) residuals.citodnn(with_response(object), type = type)
+
+#' @rdname residuals.citodnn
+#' @export
+fitted.citommn = function(object, ...) fitted.citodnn(with_response(object))
+
+# the training response, formatted as dnn() stores it, for the dnn() methods
+with_response = function(object) {
+  object = check_model(object)
+  object$data$Y = as.matrix(format_Y_na(object$loss, eval(object$call$formula[[2]], envir = object$data$dataList)))
+  object
+}
