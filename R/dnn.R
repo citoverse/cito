@@ -83,7 +83,7 @@
 #'
 #' # Missing values
 #'
-#' With several response columns and an elementwise loss (mse, mae, gaussian, bernoulli, poisson, nbinom or a custom function), \code{NA} in a response is not scored: the loss, the baseline loss and \code{logLik()} use the observed cells, and the row stays in the training data with its observed responses. \code{residuals()} returns \code{NA} for those cells. The joint losses (cross-entropy, multinomial, clogit, mvp) and binomial cannot score part of a row, so rows with \code{NA} in the response are removed, as are rows with \code{NA} in a predictor that is not masked (see the section on masking); a message gives the number of removed rows. To remove all incomplete rows as in cito <= 1.3, use \code{data[complete.cases(data), ]} before fitting. In \code{cnn()} and \code{mmn()}, \code{NA} in the response needs an elementwise loss.
+#' With several response columns and an elementwise loss (mse, mae, gaussian, bernoulli, poisson, nbinom, or a custom function that returns one value per observation and response), \code{NA} in a response is not scored: the loss, the baseline loss and \code{logLik()} use the observed cells, and the row stays in the training data with its observed responses. \code{residuals()} returns \code{NA} for those cells. The joint losses (cross-entropy, multinomial, clogit, mvp) and binomial cannot score part of a row, so rows with \code{NA} in the response are removed, as are rows with \code{NA} in a predictor that is not masked (see the section on masking); a message gives the number of removed rows. To remove all incomplete rows as in cito <= 1.3, use \code{data[complete.cases(data), ]} before fitting. In \code{cnn()} and \code{mmn()}, \code{NA} in the response needs an elementwise loss.
 #'
 #' # Additional structures in the formula
 #'
@@ -145,7 +145,7 @@
 #'
 #' `metrics` adds performance metrics to the loss, computed once per epoch on the validation set from the predictions of the validation loop (no extra forward pass), or on the training minibatches of the epoch if there is no validation set. `metrics_train = TRUE` adds them for the training data as well; these come from the minibatch outputs during the epoch, with dropout active and weights that change within the epoch, so they are approximate. Early stopping, the best epoch and hyperparameter tuning still use the loss.
 #'
-#' Built-in metrics, by loss: `"auc"` (rank-based, NA if a response has only one class in the scored set), `"logloss"` and `"tjur"` (Tjur's R2) for bernoulli, binomial and mvp; `"accuracy"` for cross-entropy, multinomial and clogit (most probable class) and for bernoulli and binomial (threshold 0.5); `"rmse"` and `"r2"` for mse, mae and gaussian; `"rmse"` and `"spearman"` for poisson and nbinom. A built-in that does not fit the loss is an error. A custom metric is a named function `function(pred, true)`: `pred` are the predictions on the response scale (n x outputs matrix), `true` the response as the loss formats it (e.g. class indices for cross-entropy, successes and failures for binomial), NA where the response is not observed. It returns one value, or one per response. Metrics are unweighted. With the response as input (`masking`), the metrics are computed on all observed cells of the prediction, not only on the hidden ones.
+#' Built-in metrics, by loss: `"auc"` (rank-based, NA if a response has only one class in the scored set), `"logloss"` and `"tjur"` (Tjur's R2) for bernoulli, binomial and mvp; `"accuracy"` for cross-entropy, multinomial and clogit (most probable class) and for bernoulli and binomial (threshold 0.5); `"rmse"` and `"r2"` for mse, mae and gaussian; `"rmse"` and `"spearman"` for poisson and nbinom. A built-in that does not fit the loss is an error. A custom metric is a named function `function(pred, true)`: `pred` are the predictions on the response scale (n x outputs matrix), `true` the response as the loss formats it (e.g. class indices for cross-entropy, successes and failures for binomial), NA where the response is not observed. It returns one value, or one per response. Metrics are unweighted. With the response as input (`masking`), the metrics are computed on the hidden cells only, as the loss: a response shown to the network would make them optimistic. Responses that are not inputs count wherever they are observed.
 #'
 #' The values are stored in `fit$metrics`, a data.frame with the columns epoch, set ("train" or "valid"), metric, response and value; with several responses there is one row per response and one with response "mean" (mean over responses), which is printed and plotted as a second panel of the training plot. \code{\link{continue_training}} appends to it.
 #'
@@ -287,7 +287,7 @@
 #'
 #' \code{NA} in a response column given as input (a species not surveyed at a site) is unknown and never
 #' scored, so the row is kept; a response column that is \code{NA} in every row stops with an error.
-#' \code{NA} in other response columns drops the row as usual.
+#' \code{NA} in other response columns is not scored either (see "Missing values").
 #'
 #' The methods for fitted models use the unconditional prediction: \code{fitted()}, \code{residuals()},
 #' \code{logLik()}, \code{simulate()} and prediction intervals are computed with all responses unknown,
@@ -776,9 +776,10 @@ print.citodnnBootstrap <- function(x,...){
   return(invisible(x))
 }
 
-#' Residuals, fitted values, log-likelihood and simulations of a dnn model
+#' Residuals, fitted values, log-likelihood and simulations of a dnn or mmn model
 #'
-#' Methods for the checks of a fitted model on its training data, e.g. with 'DHARMa'.
+#' Methods for the checks of a fitted model on its training data, e.g. with 'DHARMa'. \code{residuals()} and
+#' \code{fitted()} are also available for \code{\link{mmn}} models.
 #'
 #' @details \code{type = "response"} residuals (observed minus fitted, on the response scale) are available for every loss; for
 #' \code{"cross-entropy"} the observed classes are one-hot coded, for \code{"multinomial"} the counts are proportions. \code{simulate()}, \code{logLik()} and \code{type = "pearson"} require a loss that corresponds to a likelihood:
@@ -794,7 +795,14 @@ print.citodnnBootstrap <- function(x,...){
 #'
 #' \code{simulate()} on a bootstrapped model draws one replicate per simulation, so the simulations include the variation between the replicates.
 #'
-#' @param object a model created by \code{\link{dnn}}
+#' Cells with \code{NA} in the response give \code{NA} residuals and are left out of \code{logLik()}. For the binomial loss a
+#' cell with zero trials has no observed proportion, so its residual is \code{NaN}. With several binomial responses, \code{size}
+#' is a vector (the same number of trials for all responses of a row) or a matrix with one column per response.
+#'
+#' For a model whose responses are also inputs (\code{masking}), all methods use the unconditional prediction, with every
+#' response unknown.
+#'
+#' @param object a model created by \code{\link{dnn}}, for \code{residuals()} and \code{fitted()} also by \code{\link{mmn}}
 #' @param type "response" (observed minus fitted) or "pearson" (divided by the standard deviation of the response distribution)
 #' @param nsim number of simulations
 #' @param seed seed for the random number generator, passed to \code{set.seed()}
@@ -910,6 +918,8 @@ simulations = function(sims) {
 #' Feature importances are interpreted similarly to an ANOVA: main and interaction effects are absorbed into the individual features. They are also sensitive to collinearity between features, i.e. if two features are collinear, their importances may be overestimated.
 #'
 #' Average conditional effects (ACE) are similar to marginal effects and approximate linear effects, i.e. their interpretation is similar to the coefficients in a linear regression model.
+#'
+#' For a model whose responses are also inputs (\code{masking = ~ .}), \code{summary()} gives a warning: effects and importances are computed with every response unknown, i.e. for the unconditional prediction, and no conditional gain is reported.
 #'
 #' The standard deviation of the ACE quantifies the non-linearity of a feature effect: higher values indicate stronger non-linearities.
 #'
@@ -1220,7 +1230,7 @@ coef.citodnnBootstrap <- function(object, ...) {
 #' Predict from a fitted dnn model
 #'
 #' @param object a model created by \code{\link{dnn}}
-#' @param newdata new data for predictions
+#' @param newdata new data for predictions. Rows with \code{NA} in a predictor that is not masked give a row of \code{NA} in the output, so the output has one row per row of \code{newdata}
 #' @param type type of predictions. The default is on the scale of the linear predictor, "response" is on the scale of the response, and "class" returns class predictions: the most probable class for cross-entropy, multinomial and clogit, and the response probability thresholded at 0.5 for binomial, bernoulli and mvp. Not available for losses without classes (mse, mae, gaussian, poisson, nbinom)
 #' @param device device on which network should be trained on.
 #' @param batchsize number of samples that are predicted at the same time
@@ -1233,8 +1243,9 @@ coef.citodnnBootstrap <- function(object, ...) {
 #'   response values to condition on, columns matched by name; \code{NA} cells are predicted, given cells
 #'   are returned as \code{NA}. \code{NULL} predicts every response from the predictors alone. For a
 #'   bootstrapped model, every replicate conditions on \code{Y} and the conditional predictions are aggregated.
+#'   \code{Y} cannot be combined with \code{interval}: intervals are unconditional.
 #' @param ... additional arguments
-#' @return prediction matrix. With \code{interval}, a matrix with the columns fit, lwr and upr for one response, otherwise a list of three matrices fit, lwr and upr.
+#' @return prediction matrix with one row per row of \code{newdata}. With \code{interval}, a matrix with the columns fit, lwr and upr for one response, otherwise a list of three matrices fit, lwr and upr.
 #' The standard deviation or dispersion of the loss is fitted on the training data, so prediction intervals can be too narrow when the network overfits.
 #'
 #' @example /inst/examples/predict.citodnn-example.R
@@ -1252,6 +1263,7 @@ predict.citodnn <- function(object,
 
   interval = match.arg(interval)
   if(interval == "confidence") stop("Confidence intervals need a bootstrapped model, fit it with dnn(bootstrap = ).", call. = FALSE)
+  if(interval != "none" && !is.null(Y)) stop("Prediction intervals are unconditional; they cannot be combined with 'Y'.", call. = FALSE)
   if(interval == "prediction") return(interval_prediction(list(object), newdata, interval, level, 1L, device, batchsize))
 
   checkmate::assert( checkmate::checkNull(newdata),
@@ -1376,6 +1388,7 @@ predict.citodnnBootstrap <- function(object,
   if(is.null(newdata)) newdata = object$data$data
   interval = match.arg(interval)
   if(interval != "none") {
+    if(!is.null(Y)) stop("Prediction and confidence intervals are unconditional; they cannot be combined with 'Y'.", call. = FALSE)
     models = converged_models(object)
     if(is.null(nsim)) nsim = ceiling(1000 / length(models))
     if(interval == "confidence" && length(models) < 20) warning("Confidence interval from ", length(models), " converged replicates; its tail quantiles are unreliable with fewer than 20.", call. = FALSE)
@@ -1422,7 +1435,7 @@ interval_prediction = function(models, newdata, interval, level, nsim, device = 
     replicate(nsim, d$r(), simplify = FALSE)
   }), recursive = FALSE)
   # type 1 returns observed counts; the default interpolates between them
-  discrete = interval == "prediction" && inherits(models[[1]]$loss, c("poisson loss", "negative binomial loss"))
+  discrete = interval == "prediction" && inherits(cell_loss(models[[1]]$loss), c("poisson loss", "negative binomial loss"))
   q = apply(abind::abind(draws, along = 3), 1:2, stats::quantile, probs = p, names = FALSE, type = if(discrete) 1 else 7)
   interval_result(fit, matrix(q[1, , ], nrow(fit)), matrix(q[2, , ], nrow(fit)))
 }

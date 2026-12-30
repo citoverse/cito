@@ -52,6 +52,8 @@ Feature importances are interpreted similarly to an ANOVA: main and interaction 
 
 Average conditional effects (ACE) are similar to marginal effects and approximate linear effects, i.e. their interpretation is similar to the coefficients in a linear regression model.
 
+For a model whose responses are also inputs (\code{masking = ~ .}), \code{summary()} gives a warning: effects and importances are computed with every response unknown, i.e. for the unconditional prediction, and no conditional gain is reported.
+
 The standard deviation of the ACE quantifies the non-linearity of a feature effect: higher values indicate stronger non-linearities.
 
 For the permutation importance, the loss of the model is evaluated on the original and on the permuted feature (\eqn{e_{perm}} and \eqn{e_{orig}}), and the importance of feature j is reported as the relative increase \eqn{FI_j = e_{perm}/e_{orig} - 1}.

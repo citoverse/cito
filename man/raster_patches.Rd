@@ -35,9 +35,10 @@ the top-left pixel is (0.5, 0.5).}
 resolution of \code{raster} (halves round up). The window is placed on the pixel grid of the
 raster: its center lies at most half a pixel from \code{coords}, and pixel values are never
 interpolated. With an odd number of pixels, the pixel that contains \code{coords} is the center pixel.
-With an even number there is no center pixel: the pixel that contains \code{coords} is the upper-left
-one of the four central pixels (row and column \code{size / 2}, counted from 1), so the window reaches
-one pixel further to the right and down than to the left and up. See "Window placement" in Details.}
+With an even number there is no center pixel: the center of the window is the pixel corner nearest to
+\code{coords}, and the pixel that contains \code{coords} is one of the four central pixels (which one
+depends on the quadrant of the pixel in which \code{coords} lies; for the pixel center it is the
+upper-left one). See "Window placement" in Details.}
 
 \item{center, scale}{\code{NULL}, or one value per channel (or a single value for all channels).
 Every channel is transformed as \code{(value - center) / scale}, after \code{transform}.}
@@ -103,8 +104,9 @@ The values are unchanged; only their arrangement in the file differs. Only the f
 is read (no overviews).
 Window placement: the column of the first pixel is \code{floor(c - size / 2 + 0.5)}, where \code{c} is the
 x coordinate in pixel units from the left edge (\code{(x - xmin) / resolution}) and \code{size} the window
-width in pixels; rows likewise from the top edge. For a 3 pixel window around the center of pixel 5
-(counted from 0) this gives pixels 4 to 6; for a 4 pixel window, pixels 4 to 7. Training and prediction
+width in pixels; rows likewise from the top edge. For a 3 pixel window around any point in pixel 5
+(counted from 0) this gives pixels 4 to 6. For a 4 pixel window it gives pixels 4 to 7 for a point in the
+right half of pixel 5 (\code{c} from 5.5) and pixels 3 to 6 for a point in its left half. Training and prediction
 windows follow the same rule, so a model predicts at new \code{coords} (or at the cell centers of a map)
 exactly as it was trained. Patches cut with other software may anchor even windows differently and are
 then shifted by one pixel; use an odd number of pixels to keep the window symmetric around the pixel.

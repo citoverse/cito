@@ -239,3 +239,19 @@ testthat::test_that("windows are placed on the pixel grid as documented, for odd
   testthat::expect_equal(w4[4, 4], 77)
   raster_close(f)
 })
+
+
+testthat::test_that("even windows are centered on the pixel corner nearest to the coordinates", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  testthat::skip_if_not_installed("terra")
+  f = tempfile(fileext = ".tif")
+  terra::writeRaster(terra::rast(nrows = 10, ncols = 10, xmin = 0, xmax = 10, ymin = 0, ymax = 10, vals = 0:99), f)
+  # (5.2, 4.8): left and upper half of the pixel with value 55, nearest corner is its upper-left one
+  w = as.array(raster_patches(f, coords = cbind(5.2, 4.8), extent = 4))[1, 1, , ]
+  testthat::expect_equal(w[3, 3], 55)
+  testthat::expect_equal(w[1, 1], 33)
+  w = as.array(raster_patches(f, coords = cbind(5.2, 4.8), extent = 3))[1, 1, , ]
+  testthat::expect_equal(w[2, 2], 55)
+  raster_close(f)
+})

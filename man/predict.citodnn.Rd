@@ -35,7 +35,7 @@
 \arguments{
 \item{object}{a model created by \code{\link{dnn}}}
 
-\item{newdata}{new data for predictions}
+\item{newdata}{new data for predictions. Rows with \code{NA} in a predictor that is not masked give a row of \code{NA} in the output, so the output has one row per row of \code{newdata}}
 
 \item{type}{type of predictions. The default is on the scale of the linear predictor, "response" is on the scale of the response, and "class" returns class predictions: the most probable class for cross-entropy, multinomial and clogit, and the response probability thresholded at 0.5 for binomial, bernoulli and mvp. Not available for losses without classes (mse, mae, gaussian, poisson, nbinom)}
 
@@ -52,7 +52,8 @@
 \item{Y}{Only for a model whose \code{masking} gives the response as input: a matrix of the observed
 response values to condition on, columns matched by name; \code{NA} cells are predicted, given cells
 are returned as \code{NA}. \code{NULL} predicts every response from the predictors alone. For a
-bootstrapped model, every replicate conditions on \code{Y} and the conditional predictions are aggregated.}
+bootstrapped model, every replicate conditions on \code{Y} and the conditional predictions are aggregated.
+\code{Y} cannot be combined with \code{interval}: intervals are unconditional.}
 
 \item{...}{additional arguments}
 
@@ -61,7 +62,7 @@ bootstrapped model, every replicate conditions on \code{Y} and the conditional p
 \item{nsim}{draws per bootstrap replicate for \code{interval = "prediction"}, by default so that there are at least 1000 draws in total. The pooled draws are held in memory at once, n x responses x (replicates x nsim) values}
 }
 \value{
-prediction matrix. With \code{interval}, a matrix with the columns fit, lwr and upr for one response, otherwise a list of three matrices fit, lwr and upr.
+prediction matrix with one row per row of \code{newdata}. With \code{interval}, a matrix with the columns fit, lwr and upr for one response, otherwise a list of three matrices fit, lwr and upr.
 The standard deviation or dispersion of the loss is fitted on the training data, so prediction intervals can be too narrow when the network overfits.
 }
 \description{

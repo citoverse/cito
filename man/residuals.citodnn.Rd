@@ -8,7 +8,7 @@
 \alias{simulate.citodnnBootstrap}
 \alias{residuals.citommn}
 \alias{fitted.citommn}
-\title{Residuals, fitted values, log-likelihood and simulations of a dnn model}
+\title{Residuals, fitted values, log-likelihood and simulations of a dnn or mmn model}
 \usage{
 \method{residuals}{citodnn}(object, type = c("response", "pearson"), ...)
 
@@ -25,7 +25,7 @@
 \method{fitted}{citommn}(object, ...)
 }
 \arguments{
-\item{object}{a model created by \code{\link{dnn}}}
+\item{object}{a model created by \code{\link{dnn}}, for \code{residuals()} and \code{fitted()} also by \code{\link{mmn}}}
 
 \item{type}{"response" (observed minus fitted) or "pearson" (divided by the standard deviation of the response distribution)}
 
@@ -44,7 +44,8 @@
 \code{logLik()}: an object of class "logLik". \code{simulate()}: an n x nsim matrix for one response, otherwise an n x responses x nsim array.
 }
 \description{
-Methods for the checks of a fitted model on its training data, e.g. with 'DHARMa'.
+Methods for the checks of a fitted model on its training data, e.g. with 'DHARMa'. \code{residuals()} and
+\code{fitted()} are also available for \code{\link{mmn}} models.
 }
 \details{
 \code{type = "response"} residuals (observed minus fitted, on the response scale) are available for every loss; for
@@ -60,6 +61,13 @@ For bootstrapped models only \code{simulate()} is available.
 a network is not its effective number of parameters, so \code{AIC()} is not defined.
 
 \code{simulate()} on a bootstrapped model draws one replicate per simulation, so the simulations include the variation between the replicates.
+
+Cells with \code{NA} in the response give \code{NA} residuals and are left out of \code{logLik()}. For the binomial loss a
+cell with zero trials has no observed proportion, so its residual is \code{NaN}. With several binomial responses, \code{size}
+is a vector (the same number of trials for all responses of a row) or a matrix with one column per response.
+
+For a model whose responses are also inputs (\code{masking}), all methods use the unconditional prediction, with every
+response unknown.
 }
 \examples{
 \donttest{

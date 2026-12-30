@@ -33,4 +33,7 @@ This is the stream-level analogue of permutation importance for a DNN, and is th
 tool a multi-modal model admits, since per-feature effects are not comparable across modalities
 of different kinds. The standard deviation across permutations is reported beside the estimate,
 because a stream that contributes little can come out negative by chance.
+
+For a model whose responses are also inputs (\code{masking}), \code{summary()} gives a warning: the
+importance is computed with every response unknown, i.e. for the unconditional prediction.
 }

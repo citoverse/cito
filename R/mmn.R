@@ -466,6 +466,9 @@ print.citommn <- function(x, ...){
 #' of different kinds. The standard deviation across permutations is reported beside the estimate,
 #' because a stream that contributes little can come out negative by chance.
 #'
+#' For a model whose responses are also inputs (\code{masking}), \code{summary()} gives a warning: the
+#' importance is computed with every response unknown, i.e. for the unconditional prediction.
+#'
 #' @return An object of class \code{"summary.citommn"} holding one row per data stream with the
 #'   increase in loss, its standard deviation across permutations, and the share of the total.
 #' @export
