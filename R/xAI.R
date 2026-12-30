@@ -74,7 +74,7 @@ PDP.citodnn <- function(model,
 
   perm_data <- stats::model.matrix(stats::delete.response(stats::terms(model$training_properties$formula)), data)[, -1, drop=FALSE]
 
-  link <- model$loss$invlink
+  link <- response_invlink(model$loss)
 
 
   p_ret <- sapply (variable,function(v){
@@ -145,6 +145,10 @@ PDP.citodnnBootstrap <- function(model,
 
 
   model$models <- converged_models(model, min = 2L)
+  type = "response"
+  if(type == "response") response_invlink(model$models[[1]]$loss)
+  old_quiet = quiet_invlink(TRUE)
+  on.exit(quiet_invlink(old_quiet), add = TRUE)
   data <- if(is.null(data)) model$data$data else prepare_newdata(model, data)
 
   if(is.null(variable)) variable <- get_var_names(model$models[[1]]$training_properties$formula, data[1,])
@@ -258,12 +262,13 @@ PDP.citodnnBootstrap <- function(model,
 
 
 getPDP = function(model, data, K, v, ice = FALSE, resolution.ice,  perm_data , link, ... ) {
+  fork_threads()
 
   device = model$net$parameters[[1]]$device
   dtype = model$net$parameters[[1]]$dtype
   # a model with e() takes the embedding codes as second input (#139)
   Z = if(isTRUE(model$net$has_embeddings)) torch::torch_tensor(embedding_codes(model, data), dtype = torch::torch_long(), device = device)
-  net = function(x) if(is.null(Z)) model$net(x) else model$net(x, Z)
+  net = function(x) torch::with_no_grad(if(is.null(Z)) model$net(x) else model$net(x, Z))
 
   return(
     lapply(1:model$model_properties$output, function(n_output) {
@@ -418,6 +423,9 @@ ALE.citodnn <- function(model,
   }
   model <- check_model(model)
   ALE_type <- match.arg(ALE_type)
+  if(type == "response") response_invlink(model$loss)
+  old_quiet = quiet_invlink(TRUE)
+  on.exit(quiet_invlink(old_quiet), add = TRUE)
   new_data <- data
   data <- if(is.null(data)) model$data$data else prepare_newdata(model, data)
   if(is.null(variable)) variable <- get_var_names(model$training_properties$formula, data[1,])
@@ -499,6 +507,9 @@ ALE.citodnnBootstrap <- function(model,
 
   ALE_type <- match.arg(ALE_type)
   model$models <- converged_models(model, min = 2L)
+  if(type == "response") response_invlink(model$models[[1]]$loss)
+  old_quiet = quiet_invlink(TRUE)
+  on.exit(quiet_invlink(old_quiet), add = TRUE)
   ci <- NULL
   new_data <- data
 
@@ -1230,6 +1241,7 @@ conditionalEffects.citodnn =  function(object,
                                        ...) {
 
   method = match.arg(method)
+  if(type == "response") response_invlink(object$loss)
 
   # ACE (finite differences) and ACEanalytical return the same object structure
   if(method == "finite") {
@@ -1276,6 +1288,9 @@ conditionalEffects.citodnn =  function(object,
 conditionalEffects.citodnnBootstrap = function(object, method = c("analytical", "finite"), subsample = FALSE, interactions=FALSE, epsilon = 0.1, device = c("cpu", "cuda", "mps"), indices = NULL, data = NULL, batchsize = NULL, type = "response", return_vars = FALSE, ...) {
 
   models = converged_models(object, min = 2L)
+  if(type == "response") response_invlink(models[[1]]$loss)
+  old_quiet = quiet_invlink(TRUE)
+  on.exit(quiet_invlink(old_quiet), add = TRUE)
   pb = progress::progress_bar$new(total = length(models), format = "[:bar] :percent :eta", width = round(getOption("width")/2))
   results_boot = list()
 
@@ -1316,6 +1331,7 @@ ACEanalytical = function(object,
                          return_vars = FALSE) {
 
   device = match.arg(device)
+  fork_autograd()
   object <- check_model(object)
   device <- check_device(device)
   object$net$to(device = device)

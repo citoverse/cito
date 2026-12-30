@@ -109,9 +109,16 @@ metric_text = function(metrics, epoch, sep = ": ") {
   paste0(", ", paste0(m$set, " ", m$metric, sep, sprintf("%.3f", m$value), collapse = ", "))
 }
 
-print_metrics = function(metrics) {
+print_metrics = function(metrics, epoch) {
   if(is.null(metrics)) return(invisible(NULL))
-  cat("Metrics at epoch ", max(metrics$epoch), sub("^, ", ": ", metric_text(metrics, max(metrics$epoch), " ")), "\n", sep = "")
+  cat("Metrics at epoch ", epoch, sub("^, ", ": ", metric_text(metrics, epoch, " ")), "\n", sep = "")
+}
+
+# the epoch whose weights the model uses: the best one is chosen on the validation loss if there is one, as in train_model()
+used_epoch = function(model) {
+  l = model$losses
+  if(model$use_model_epoch != "best") return(max(which(!is.na(l$train_l))))
+  which.min(if(all(is.na(l$valid_l))) l$train_l else l$valid_l)
 }
 
 # redrawn every epoch: base graphics cannot go back to the loss panel of a layout and extend it

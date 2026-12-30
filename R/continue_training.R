@@ -151,7 +151,7 @@ continue_training.citodnn <- function(model,
     ce = ACEanalytical(model, interactions = FALSE, subsample = FALSE, device = model$training_properties$device,
                        indices = NULL, data = NULL, batchsize = model$training_properties$batchsize, return_vars = TRUE)
     model$conditional_effects = list(link = ce[[1]], response = ce[[2]], vars = ce$vars,
-                                     row_indices = ce$row_indices, any = ce$any)
+                                     row_indices = ce$row_indices, any = ce$any, epoch = model$use_model_epoch)
   }
 
   return(model)

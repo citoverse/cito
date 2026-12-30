@@ -391,9 +391,8 @@ testthat::test_that("custom loss as nn_module: inverse link, trained parameters,
     forward = function(pred, true, weights) -torch::distr_normal(pred, self$log_sd$exp())$log_prob(true) * weights,
     invlink = function(x) x)
   d$z = d$x + rnorm(300, sd = 3)
-  instance = gauss()
-  fit = dnn(z ~ x, data = d, loss = instance, weights = rep(1, 300), epochs = 30L, lr = 0.05, verbose = FALSE, plot = FALSE)
-  testthat::expect_equal(as.numeric(instance$log_sd), 0)
+  testthat::expect_error(dnn(z ~ x, data = d, loss = gauss(), epochs = 1L, verbose = FALSE, plot = FALSE), "generator")
+  fit = dnn(z ~ x, data = d, loss = gauss, weights = rep(1, 300), epochs = 30L, lr = 0.05, verbose = FALSE, plot = FALSE)
   testthat::expect_equal(exp(as.numeric(fit$loss$module$log_sd)), 3, tolerance = 0.15)
   f = tempfile(fileext = ".rds")
   saveRDS(fit, f)
@@ -405,4 +404,21 @@ testthat::test_that("custom loss as nn_module: inverse link, trained parameters,
   withCallingHandlers(predict(fit, type = "response"), warning = function(w) {n <<- n + 1
     invokeRestart("muffleWarning")})
   testthat::expect_equal(n, 1)
+})
+
+testthat::test_that("NA cells with a custom loss that takes weights (function or module)", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+
+  set.seed(2)
+  d = data.frame(x = rnorm(100))
+  d$a = d$x + rnorm(100)
+  d$b = d$x + rnorm(100)
+  d$a[3] = NA
+  f = function(pred, true, weights) (pred - true)^2 * weights
+  g = torch::nn_module(forward = function(pred, true, weights) (pred - true)^2 * weights, invlink = function(x) x)
+  for(loss in list(f, g)) {
+    m = dnn(cbind(a, b) ~ x, data = d, loss = loss, weights = rep(1, 100), epochs = 2L, verbose = FALSE, plot = FALSE)
+    testthat::expect_equal(nrow(suppressWarnings(predict(m))), 100)
+  }
 })

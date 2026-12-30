@@ -391,12 +391,14 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
   }
 
   if(is.function(loss)) {
+    if(inherits(loss, "nn_module") && !inherits(loss, "nn_module_generator"))
+      stop("Give a loss module as generator, the result of torch::nn_module(), not as an instance: cito creates one per fit, also on parallel workers.", call. = FALSE)
     create_loss <- torch::nn_module(
       classname = "custom loss",
       initialize = function() {
         assert_Y_numeric(Y)
 
-        if(inherits(loss, "nn_module")) self$module = if(inherits(loss, "nn_module_generator")) loss() else loss$clone(deep = TRUE)
+        if(inherits(loss, "nn_module")) self$module = loss()
         self$has_invlink = is.function(self$module$invlink)
         f = custom_forward(loss)
         if(is.null(formals(f)$pred) | is.null(formals(f)$true)) stop("The custom loss function (or the forward() of a loss module) has to take two arguments: \"pred\" and \"true\"")
@@ -1216,19 +1218,23 @@ response_distribution = function(loss, mu, size = NULL) {
 # a masked dnn() scores hidden cells through a wrapper; the likelihood is that of the wrapped loss
 cell_loss = function(loss) if(inherits(loss, "masked_loss")) loss$inner else loss
 
-custom_forward = function(loss) {
-  if(inherits(loss, "nn_module_generator")) return(loss()$forward)
-  if(inherits(loss, "nn_module")) return(loss$forward)
-  loss
-}
+custom_forward = function(loss) if(inherits(loss, "nn_module_generator")) loss()$forward else loss
 
 # a custom loss without inverse link predicts the link scale also for type = "response" (#165)
+invlink_state = new.env()
 response_invlink = function(loss) {
   inner = cell_loss(loss)
-  if(inherits(inner, "custom loss") && !isTRUE(inner$has_invlink))
+  if(inherits(inner, "custom loss") && !isTRUE(inner$has_invlink) && !isTRUE(invlink_state$quiet))
     warning(structure(class = c("cito_identity_invlink", "warning", "condition"), list(call = NULL,
       message = "The custom loss has no inverse link, so type = \"response\" returns the same values as type = \"link\". Give the loss as an nn_module with an invlink() method to get predictions on the response scale, see ?dnn.")))
   loss$invlink
+}
+
+# the methods of a bootstrapped model warn once and silence the warnings of the replicates until they return
+quiet_invlink = function(quiet) {
+  old = isTRUE(invlink_state$quiet)
+  invlink_state$quiet = quiet
+  old
 }
 
 # one warning for all replicates of a bootstrapped model
@@ -1370,6 +1376,9 @@ check_model <- function(object) {
     object$net$cito_loaded_epoch = object$use_model_epoch
   }
 
+  # effects stored from the weights of the other epoch are recomputed by the methods that need them
+  if(!is.null(object$conditional_effects$epoch) && object$conditional_effects$epoch != object$use_model_epoch) object$conditional_effects = NULL
+
   object$net$eval()
   object$loss$eval()
 
@@ -1469,10 +1478,20 @@ check_listable_parameter <- function(parameter, check, vname = checkmate::vname(
 # torch's thread pools do not survive fork(): a forked child (mclapply, future::multicore) deadlocks in a multi-threaded
 # op unless it runs single-threaded, and in any backward pass once the parent has trained (#134, mlverse/torch#1044)
 fork_state = new.env()
-in_fork = function() utils::getFromNamespace("isChild", "parallel")()
+in_fork = function() .Platform$OS.type == "unix" && utils::getFromNamespace("isChild", "parallel")()
+fork_threads = function() if(in_fork()) torch::torch_set_num_threads(1L)
+
+# before a backward pass: training and the analytical conditional effects
+fork_autograd = function() {
+  fork_threads()
+  if(in_fork() && !is.null(fork_state$autograd) && fork_state$autograd != Sys.getpid())
+    stop("Training and conditional effects in a forked process (parallel::mclapply(), future::multicore) deadlock once the parent R session has trained a model or computed conditional effects. ",
+         "Use a PSOCK cluster (parallel::makePSOCKcluster(), future::multisession), callr, or the parallel options of cito (bootstrap_parallel, config_tuning(parallel = )).", call. = FALSE)
+  fork_state$autograd = Sys.getpid()
+}
 
 check_device = function(device) {
-  if(in_fork()) torch::torch_set_num_threads(1L)
+  fork_threads()
   if(device == "cuda"){
     if (torch::cuda_is_available()) {
       device <- torch::torch_device("cuda")}
@@ -1709,16 +1728,17 @@ bootstrap_validation = function(validation, blocks, n) {
     return(sort(unique(validation)))
   }
   if(validation == 0) return(integer(0))
-  if(is.null(blocks)) return(sort(sample(n, round(validation * n))))
-  lvls = unique(blocks)
-  sort(which(blocks %in% sample(lvls, max(1, round(validation * length(lvls))))))
+  held = if(is.null(blocks)) sample(n, round(validation * n)) else which(blocks %in% sample(unique(blocks), max(1, round(validation * length(unique(blocks))))))
+  # a replicate takes validation indices only as a vector of at least two
+  if(length(held) == 1) stop("validation = ", validation, " holds out one row of the bootstrapped model; use a larger fraction or at least two validation indices.", call. = FALSE)
+  sort(held)
 }
 
 bootstrap_rows = function(blocks, n, held) {
   pool = setdiff(seq_len(n), held)
   if(is.null(blocks)) return(pool[sample.int(length(pool), replace = TRUE)])
   lvls = unique(blocks[pool])
-  unlist(lapply(sample(lvls, length(lvls), replace = TRUE), function(lvl) which(blocks == lvl)))
+  unlist(lapply(sample(lvls, length(lvls), replace = TRUE), function(lvl) intersect(which(blocks == lvl), pool)))
 }
 
 replicate_validation = function(indices, held) if(length(held)) length(indices) - length(held) + seq_along(held) else 0

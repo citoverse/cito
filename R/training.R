@@ -1,4 +1,5 @@
 train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_new = FALSE, init_optimizer=TRUE, resume = FALSE){
+  fork_autograd()
   checkpoints = model$training_properties$checkpoints
   model$net$to(device = device)
   model$loss$to(device = device)
@@ -79,10 +80,6 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
   metrics = model$training_properties$metrics
   score_train = !is.null(metrics) && (is.null(valid_dl) || isTRUE(model$training_properties$metrics_train))
 
-  if(in_fork() && !is.null(fork_state$trained) && fork_state$trained != Sys.getpid())
-    stop("Training in a forked process (parallel::mclapply(), future::multicore) deadlocks once the parent R session has trained a torch model. ",
-         "Use a PSOCK cluster (parallel::makePSOCKcluster(), future::multisession), callr, or the parallel options of cito (bootstrap_parallel, config_tuning(parallel = )).", call. = FALSE)
-  fork_state$trained = Sys.getpid()
   stopped_early = FALSE
   for (epoch in min(which(is.na(model$losses$train_l))):(epochs+ min(which(is.na(model$losses$train_l))) - 1)) {
     train_l <- c()
@@ -777,7 +774,7 @@ config_checkpoints = function(path, every = 1L) {
 #' The stored data are those of the training that wrote the checkpoint, also after \code{continue_training()} with new data.
 #'
 #' @param path the folder given to \code{\link{config_checkpoints}}, or for a bootstrapped model one of its \code{replicate_} subfolders
-#' @param epoch "last" loads the weights of the last saved epoch, "best" those of the epoch with the lowest validation loss (or training loss without validation) so far
+#' @param epoch "last" loads the weights of the last saved epoch, "best" those of the epoch with the lowest validation loss (or training loss without validation) so far. A training that early stopping ended returns a model with the weights of the best epoch, which \code{epoch = "best"} reproduces
 #' @return a model of class citodnn, citocnn or citommn
 #' @seealso \code{\link{config_checkpoints}}, \code{\link{continue_training}}
 #' @example /inst/examples/config_checkpoints-example.R

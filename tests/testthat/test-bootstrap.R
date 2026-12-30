@@ -106,4 +106,14 @@ testthat::test_that("bootstrap replicates validate on rows held out before resam
 
   m = dnn(Y ~ X1, data = df, validation = 1:10, bootstrap = 2L, epochs = 2L, verbose = FALSE, plot = FALSE)
   for(r in m$models) testthat::expect_equal(val_rows(r), 1:10)
+
+  m = dnn(Y ~ X1, data = df, validation = 1:3, bootstrap = 4L, bootstrap_blocking_variable = b, epochs = 2L, verbose = FALSE, plot = FALSE)
+  for(r in m$models) testthat::expect_length(intersect(val_rows(r), train_rows(r)), 0)
+
+  testthat::expect_error(dnn(Y ~ X1, data = df, validation = 0.02, bootstrap = 2L, epochs = 1L, verbose = FALSE, plot = FALSE), "one row")
+
+  m = dnn(Y ~ X1, data = df, validation = 0.2, bootstrap = 2L, epochs = 2L, verbose = FALSE, plot = FALSE)
+  testthat::expect_equal(m$models[[1]]$training_properties$validation, 0.2)
+  testthat::expect_silent(cont <- continue_training(m, data = df[1:40, ], epochs = 1L, verbose = FALSE))
+  testthat::expect_length(cont$models[[1]]$data$validation, 8)
 })

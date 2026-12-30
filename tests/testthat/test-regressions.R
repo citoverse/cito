@@ -532,8 +532,9 @@ testthat::test_that("forked children run single-threaded and refuse to train aft
     "m = dnn(y ~ ., data = d, epochs = 1L, verbose = FALSE, plot = FALSE)",
     "p = parallel::mclapply(1:2, function(i) nrow(predict(m, newdata = d)), mc.cores = 2)",
     "e = parallel::mclapply(1:2, function(i) tryCatch(dnn(y ~ ., data = d, epochs = 1L, verbose = FALSE, plot = FALSE), error = conditionMessage), mc.cores = 2)",
-    "cat(r[[1]], p[[1]], grepl('forked process', e[[1]]), sep = ' ')"), script)
+    "ce = parallel::mclapply(1:2, function(i) tryCatch(conditionalEffects(m), error = conditionMessage), mc.cores = 2)",
+    "cat(r[[1]], p[[1]], grepl('forked process', e[[1]]), grepl('forked process', ce[[1]]), sep = ' ')"), script)
   out = system2(file.path(R.home("bin"), "Rscript"), script, stdout = TRUE, stderr = FALSE, timeout = 300)
   unlink(script)
-  testthat::expect_equal(tail(out, 1), "1 20000 20000 TRUE")
+  testthat::expect_equal(tail(out, 1), "1 20000 20000 TRUE TRUE")
 })

@@ -17,7 +17,7 @@
 #' @param alpha mix of the elastic-net penalty between L1 (\code{alpha = 0}) and squared L2 (\code{alpha = 1}): \eqn{\lambda((1 - \alpha)\|W\|_1 + \alpha\|W\|_2^2)} for each weight matrix W. Must be between 0 and 1. See the Regularization section
 #' @param lambda strength of the elastic-net penalty on the weights of the network (not the biases, embeddings or fixed effects), see alpha
 #' @param validation percentage of data set that should be taken as validation set (chosen randomly). Alternatively, a vector containing the indices of the validation samples can be provided.
-#'   With \code{bootstrap}, the validation rows are held out once, before resampling, and every replicate is bootstrapped from the remaining rows and validated on the same held-out rows; with \code{bootstrap_blocking_variable}, a fraction is a fraction of the blocks and whole blocks are held out.
+#'   With \code{bootstrap}, the validation rows are held out once, before resampling, and every replicate is bootstrapped from the remaining rows and validated on the same held-out rows; with \code{bootstrap_blocking_variable}, a fraction is a fraction of the blocks and whole blocks are held out, while validation indices are held out as given, and the other rows of their blocks are resampled with their block. A bootstrapped model needs at least two validation rows.
 #' @param batchsize number of samples that are used to calculate one learning rate step, default is 10% of the training data
 #' @param shuffle if TRUE, data in each batch gets reshuffled every epoch
 #' @param epochs epochs the training goes on for
@@ -92,7 +92,7 @@
 #' | function | `function(pred, true) (pred - true)^2` | none: \code{type = "response"} returns the link scale, with a warning |
 #' | \code{\link[torch]{nn_module}} | `nn_module(forward = function(pred, true) ..., invlink = function(x) torch_sigmoid(x))` | the module's \code{invlink()} |
 #'
-#' The module is given as generator or instance (an instance is copied, so the original is not trained). Its \code{forward(pred, true)} returns the loss, \code{invlink(x)} maps the link scale to the response scale and is used by \code{predict(type = "response")} and the xAI methods, and the optional \code{link(x)} is its inverse, used for the baseline loss of an intercept-only model (without it, the response means are taken as link values). Parameters of the module (\code{nn_parameter()}) are trained together with the network, so a module replaces \code{custom_parameters}; they are stored in \code{fit$loss$module}. A \code{weights} argument of \code{forward()} receives the observation weights, as for a function. See the examples.
+#' The module is given as generator, the result of \code{nn_module()}; cito creates one instance per fit (also per bootstrap replicate, tuning fold and parallel worker), and an instance is refused. Its \code{forward(pred, true)} returns the loss, \code{invlink(x)} maps the link scale to the response scale and is used by \code{predict(type = "response")} and the xAI methods, and the optional \code{link(x)} is its inverse, used for the baseline loss of an intercept-only model (without it, the response means are taken as link values). Parameters of the module (\code{nn_parameter()}) are trained together with the network, so a module replaces \code{custom_parameters}; they are stored in \code{fit$loss$module}. A \code{weights} argument of \code{forward()} receives the observation weights, as for a function. See the examples.
 #'
 #' # Missing values
 #'
@@ -179,7 +179,7 @@
 #' | `"r2"` | \eqn{1 - \sum(y - \hat{y})^2 / \sum(y - \bar{y})^2} |
 #' | `"spearman"` | Spearman rank correlation of observed and predicted counts |
 #'
-#' A built-in that does not fit the loss is an error. A custom metric is a named function `function(pred, true)`: `pred` are the predictions on the response scale (n x outputs matrix), `true` the response as the loss formats it (e.g. class indices for cross-entropy, successes and failures for binomial), NA where the response is not observed. It returns one value, or one per response. Metrics are unweighted. With the response as input (`masking`), the metrics are computed on the hidden cells only, as the loss: a response shown to the network would make them optimistic. Responses that are not inputs count wherever they are observed.
+#' A built-in that does not fit the loss is an error. A custom metric is a named function `function(pred, true)`: `pred` are the predictions on the response scale (n x outputs matrix; the link scale for a custom loss function, which has no inverse link), `true` the response as the loss formats it (e.g. class indices for cross-entropy, successes and failures for binomial), NA where the response is not observed. It returns one value, or one per response. Metrics are unweighted. With the response as input (`masking`), the metrics are computed on the hidden cells only, as the loss: a response shown to the network would make them optimistic. Responses that are not inputs count wherever they are observed.
 #'
 #' The values are stored in `fit$metrics`, a data.frame with the columns epoch, set ("train" or "valid"), metric, response and value; with several responses there is one row per response and one with response "mean" (mean over responses), which is printed and plotted as a second panel of the training plot. \code{\link{continue_training}} appends to it.
 #'
@@ -212,7 +212,7 @@
 #'
 #' In some cases it may be worthwhile to parallelize bootstrapping, for example if you have a GPU and the neural network is small. Parallelization for bootstrapping can be enabled by setting the `bootstrap_parallel = ...` argument to the desired number of calls to run in parallel.
 #'
-#' The parallel options of cito start fresh R sessions (PSOCK clusters). Forked processes (\code{parallel::mclapply()}, \code{future::multicore}) share torch's thread pools with the parent, which do not survive the fork: cito runs single-threaded in a forked child, which makes fitting and prediction work as long as the parent session has not trained a model. Once it has, training in a forked child would deadlock (mlverse/torch#1044), and cito stops with an error instead. Use a PSOCK cluster (\code{parallel::makePSOCKcluster()}, \code{future::multisession}) or \code{callr} for that.
+#' The parallel options of cito start fresh R sessions (PSOCK clusters). Forked processes (\code{parallel::mclapply()}, \code{future::multicore}) share torch's thread pools with the parent, which do not survive the fork: cito runs single-threaded in a forked child, which makes fitting and prediction work as long as the parent session has not run a backward pass. Once the parent has trained a model or computed conditional effects with cito, training and conditional effects in a forked child would deadlock (mlverse/torch#1044), and cito stops with an error instead; prediction still works. A backward pass by other torch code in the parent is not detected, and the child then hangs. Use a PSOCK cluster (\code{parallel::makePSOCKcluster()}, \code{future::multisession}) or \code{callr} for that.
 #'
 #' # Custom Optimizer and Learning Rate Schedulers
 #'
@@ -693,7 +693,8 @@ dnn <- function(formula = NULL,
         response = ce[[2]],
         vars = ce$vars,
         row_indices = ce$row_indices,
-        any = ce$any
+        any = ce$any,
+        epoch = out$use_model_epoch
       )
     }
 
@@ -729,6 +730,8 @@ dnn <- function(formula = NULL,
           metrics = metrics, metrics_train = metrics_train, checkpoints = replicate_checkpoints(checkpoints, b)
         )))
         m$data$ordered_lvls = tmp_data$ordered_lvls
+        # continue_training() on new data draws a new split from the user's value, not from the held-out positions
+        m$training_properties$validation = validation
         pb$tick()
         models[[b]] = slim_replicate(m, indices, source)
       }
@@ -759,6 +762,8 @@ dnn <- function(formula = NULL,
           metrics = metrics, metrics_train = metrics_train, checkpoints = replicate_checkpoints(checkpoints, i)
         )))
         m$data$ordered_lvls = tmp_data$ordered_lvls
+        # continue_training() on new data draws a new split from the user's value, not from the held-out positions
+        m$training_properties$validation = validation
         slim_replicate(m, indices, source)
       })
       if(!is.null(backend)) parabar::stop_backend(backend)
@@ -793,7 +798,7 @@ print.citodnn <- function(x,...){
   print(x$call)
   print_masking(x$model_properties$masking)
   print(x$net)
-  print_metrics(x$metrics)
+  print_metrics(x$metrics, used_epoch(x))
   return(invisible(x))
 }
 
@@ -979,6 +984,9 @@ summary.citodnn <- function(object,
   out <- list()
   type <- match.arg(type)
   importance = match.arg(importance)
+  if(type == "response") response_invlink(object$loss)
+  old_quiet = quiet_invlink(TRUE)
+  on.exit(quiet_invlink(old_quiet), add = TRUE)
   class(out) <- "summary.citodnn"
 
 
@@ -998,7 +1006,8 @@ summary.citodnn <- function(object,
       response = ce[[2]],
       vars = ce$vars,
       row_indices = ce$row_indices,
-      any = ce$any
+      any = ce$any,
+      epoch = object$use_model_epoch
     )
 
   }
@@ -1067,6 +1076,9 @@ summary.citodnnBootstrap <- function(object,importance = c("ce", "permutation"),
   warn_response_input(object$models[[1]])
   importance = match.arg(importance)
   type <- match.arg(type)
+  if(type == "response") response_invlink(object$models[[1]]$loss)
+  old_quiet = quiet_invlink(TRUE)
+  on.exit(quiet_invlink(old_quiet), add = TRUE)
   out <- list()
   class(out) <- "summary.citodnnBootstrap"
   if(is.null(device)) device = object$device
@@ -1087,7 +1099,8 @@ summary.citodnnBootstrap <- function(object,importance = c("ce", "permutation"),
         response = ce[[2]],
         vars = ce$vars,
         row_indices = ce$row_indices,
-        any = ce$any
+        any = ce$any,
+        epoch = object$models[[i]]$use_model_epoch
       )
     }
   }

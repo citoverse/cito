@@ -76,7 +76,7 @@ dnn(
 \item{lambda}{strength of the elastic-net penalty on the weights of the network (not the biases, embeddings or fixed effects), see alpha}
 
 \item{validation}{percentage of data set that should be taken as validation set (chosen randomly). Alternatively, a vector containing the indices of the validation samples can be provided.
-With \code{bootstrap}, the validation rows are held out once, before resampling, and every replicate is bootstrapped from the remaining rows and validated on the same held-out rows; with \code{bootstrap_blocking_variable}, a fraction is a fraction of the blocks and whole blocks are held out.}
+With \code{bootstrap}, the validation rows are held out once, before resampling, and every replicate is bootstrapped from the remaining rows and validated on the same held-out rows; with \code{bootstrap_blocking_variable}, a fraction is a fraction of the blocks and whole blocks are held out, while validation indices are held out as given, and the other rows of their blocks are resampled with their block. A bootstrapped model needs at least two validation rows.}
 
 \item{batchsize}{number of samples that are used to calculate one learning rate step, default is 10\% of the training data}
 
@@ -194,7 +194,7 @@ A custom loss is the negative log-likelihood (or any other loss) per observation
 }
 
 
-The module is given as generator or instance (an instance is copied, so the original is not trained). Its \code{forward(pred, true)} returns the loss, \code{invlink(x)} maps the link scale to the response scale and is used by \code{predict(type = "response")} and the xAI methods, and the optional \code{link(x)} is its inverse, used for the baseline loss of an intercept-only model (without it, the response means are taken as link values). Parameters of the module (\code{nn_parameter()}) are trained together with the network, so a module replaces \code{custom_parameters}; they are stored in \code{fit$loss$module}. A \code{weights} argument of \code{forward()} receives the observation weights, as for a function. See the examples.
+The module is given as generator, the result of \code{nn_module()}; cito creates one instance per fit (also per bootstrap replicate, tuning fold and parallel worker), and an instance is refused. Its \code{forward(pred, true)} returns the loss, \code{invlink(x)} maps the link scale to the response scale and is used by \code{predict(type = "response")} and the xAI methods, and the optional \code{link(x)} is its inverse, used for the baseline loss of an intercept-only model (without it, the response means are taken as link values). Parameters of the module (\code{nn_parameter()}) are trained together with the network, so a module replaces \code{custom_parameters}; they are stored in \code{fit$loss$module}. A \code{weights} argument of \code{forward()} receives the observation weights, as for a function. See the examples.
 }
 
 \section{Missing values}{
@@ -280,7 +280,7 @@ Built-in metrics and the losses they are available for:\tabular{ll}{
 }
 
 
-A built-in that does not fit the loss is an error. A custom metric is a named function \verb{function(pred, true)}: \code{pred} are the predictions on the response scale (n x outputs matrix), \code{true} the response as the loss formats it (e.g. class indices for cross-entropy, successes and failures for binomial), NA where the response is not observed. It returns one value, or one per response. Metrics are unweighted. With the response as input (\code{masking}), the metrics are computed on the hidden cells only, as the loss: a response shown to the network would make them optimistic. Responses that are not inputs count wherever they are observed.
+A built-in that does not fit the loss is an error. A custom metric is a named function \verb{function(pred, true)}: \code{pred} are the predictions on the response scale (n x outputs matrix; the link scale for a custom loss function, which has no inverse link), \code{true} the response as the loss formats it (e.g. class indices for cross-entropy, successes and failures for binomial), NA where the response is not observed. It returns one value, or one per response. Metrics are unweighted. With the response as input (\code{masking}), the metrics are computed on the hidden cells only, as the loss: a response shown to the network would make them optimistic. Responses that are not inputs count wherever they are observed.
 
 The values are stored in \code{fit$metrics}, a data.frame with the columns epoch, set ("train" or "valid"), metric, response and value; with several responses there is one row per response and one with response "mean" (mean over responses), which is printed and plotted as a second panel of the training plot. \code{\link{continue_training}} appends to it.
 
@@ -312,7 +312,7 @@ We can use bootstrapping to generate uncertainties for all outputs. Bootstrappin
 
 In some cases it may be worthwhile to parallelize bootstrapping, for example if you have a GPU and the neural network is small. Parallelization for bootstrapping can be enabled by setting the \code{bootstrap_parallel = ...} argument to the desired number of calls to run in parallel.
 
-The parallel options of cito start fresh R sessions (PSOCK clusters). Forked processes (\code{parallel::mclapply()}, \code{future::multicore}) share torch's thread pools with the parent, which do not survive the fork: cito runs single-threaded in a forked child, which makes fitting and prediction work as long as the parent session has not trained a model. Once it has, training in a forked child would deadlock (mlverse/torch#1044), and cito stops with an error instead. Use a PSOCK cluster (\code{parallel::makePSOCKcluster()}, \code{future::multisession}) or \code{callr} for that.
+The parallel options of cito start fresh R sessions (PSOCK clusters). Forked processes (\code{parallel::mclapply()}, \code{future::multicore}) share torch's thread pools with the parent, which do not survive the fork: cito runs single-threaded in a forked child, which makes fitting and prediction work as long as the parent session has not run a backward pass. Once the parent has trained a model or computed conditional effects with cito, training and conditional effects in a forked child would deadlock (mlverse/torch#1044), and cito stops with an error instead; prediction still works. A backward pass by other torch code in the parent is not detected, and the child then hangs. Use a PSOCK cluster (\code{parallel::makePSOCKcluster()}, \code{future::multisession}) or \code{callr} for that.
 }
 
 \section{Custom Optimizer and Learning Rate Schedulers}{

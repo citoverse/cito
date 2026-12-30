@@ -451,7 +451,7 @@ print.citommn <- function(x, ...){
   print(x$call)
   print_masking(x$model_properties$masking)
   print(x$net)
-  print_metrics(x$metrics)
+  print_metrics(x$metrics, used_epoch(x))
   return(invisible(x))
 }
 

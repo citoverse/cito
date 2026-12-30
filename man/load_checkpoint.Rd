@@ -9,7 +9,7 @@ load_checkpoint(path, epoch = c("last", "best"))
 \arguments{
 \item{path}{the folder given to \code{\link{config_checkpoints}}, or for a bootstrapped model one of its \code{replicate_} subfolders}
 
-\item{epoch}{"last" loads the weights of the last saved epoch, "best" those of the epoch with the lowest validation loss (or training loss without validation) so far}
+\item{epoch}{"last" loads the weights of the last saved epoch, "best" those of the epoch with the lowest validation loss (or training loss without validation) so far. A training that early stopping ended returns a model with the weights of the best epoch, which \code{epoch = "best"} reproduces}
 }
 \value{
 a model of class citodnn, citocnn or citommn

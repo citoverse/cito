@@ -349,7 +349,9 @@ response_loss = function(loss, Y, custom_parameters, baseloss, weights) {
   if(!elementwise_loss(loss)) stop("NA in the response is possible only with an elementwise loss (mse, mae, gaussian, bernoulli, poisson, nbinom or a function); remove the rows with NA first.", call. = FALSE)
   inner = masked_inner_loss(loss, as.matrix(Y), custom_parameters, baseloss, weights)
   if(is.function(loss)) {
-    d = dim(torch::with_no_grad(inner(torch::torch_zeros(c(2L, ncol(Y))), torch::torch_zeros(c(2L, ncol(Y))))))
+    probe = torch::torch_zeros(c(2L, ncol(Y)))
+    # a loss with a weights argument multiplies by them; without weights it would compute tensor * NULL, which crashes R
+    d = dim(torch::with_no_grad(if(is.null(weights)) inner(probe, probe) else inner(probe, probe, torch::torch_ones(c(2L, ncol(as.matrix(weights)))))))
     if(!identical(as.integer(d), c(2L, ncol(Y)))) stop("NA in the response needs a custom loss that returns one value per observation and response (n x responses), so that NA cells can be skipped; remove the rows with NA first.", call. = FALSE)
   }
   masked_loss(inner)

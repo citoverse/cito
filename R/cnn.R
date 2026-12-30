@@ -470,7 +470,7 @@ print.citocnn <- function(x, ...){
   if(!is.null(x$model_properties$custom)) print(x$net)
   else print(x$model_properties$architecture, x$model_properties$input, x$model_properties$output)
   print_masking(x$model_properties$masking)
-  print_metrics(x$metrics)
+  print_metrics(x$metrics, used_epoch(x))
   return(invisible(x))
 }
 
