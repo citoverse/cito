@@ -311,6 +311,8 @@ By utilizing these regularization methods in your neural network training with t
 We can use bootstrapping to generate uncertainties for all outputs. Bootstrapping can be enabled by setting \code{bootstrap = ...} to the number of bootstrap samples to be used. Note, however, that the computational cost can be excessive.
 
 In some cases it may be worthwhile to parallelize bootstrapping, for example if you have a GPU and the neural network is small. Parallelization for bootstrapping can be enabled by setting the \code{bootstrap_parallel = ...} argument to the desired number of calls to run in parallel.
+
+The parallel options of cito start fresh R sessions (PSOCK clusters). Forked processes (\code{parallel::mclapply()}, \code{future::multicore}) share torch's thread pools with the parent, which do not survive the fork: cito runs single-threaded in a forked child, which makes fitting and prediction work as long as the parent session has not trained a model. Once it has, training in a forked child would deadlock (mlverse/torch#1044), and cito stops with an error instead. Use a PSOCK cluster (\code{parallel::makePSOCKcluster()}, \code{future::multisession}) or \code{callr} for that.
 }
 
 \section{Custom Optimizer and Learning Rate Schedulers}{

@@ -509,3 +509,31 @@ testthat::test_that("blocks and weights follow the rows left after NAs are dropp
   # an architecture for mmn(), without Y
   testthat::expect_error(dnn(X = d["x"], bootstrap_blocking_variable = g), NA)
 })
+
+testthat::test_that("forked children run single-threaded and refuse to train after the parent trained (#134)", {
+  testthat::skip_on_cran()
+  testthat::skip_on_os("windows")
+  skip_if_no_torch()
+  skip_if_not_extended()
+
+  # a fresh session: this one has trained models already; the installed cito is the one under test (see CLAUDE.md)
+  script = tempfile(fileext = ".R")
+  writeLines(c(
+    "library(cito)",
+    "set.seed(1)",
+    "d = data.frame(matrix(rnorm(20000 * 10), 20000))",
+    "d$y = rnorm(20000)",
+    "a = torch::torch_randn(1000, 1000)",
+    "invisible(a$matmul(a))",
+    "r = parallel::mclapply(1:2, function(i) {",
+    "  m = dnn(y ~ ., data = d, epochs = 1L, verbose = FALSE, plot = FALSE)",
+    "  c(torch::torch_get_num_threads(), nrow(predict(m, newdata = d)))",
+    "}, mc.cores = 2)",
+    "m = dnn(y ~ ., data = d, epochs = 1L, verbose = FALSE, plot = FALSE)",
+    "p = parallel::mclapply(1:2, function(i) nrow(predict(m, newdata = d)), mc.cores = 2)",
+    "e = parallel::mclapply(1:2, function(i) tryCatch(dnn(y ~ ., data = d, epochs = 1L, verbose = FALSE, plot = FALSE), error = conditionMessage), mc.cores = 2)",
+    "cat(r[[1]], p[[1]], grepl('forked process', e[[1]]), sep = ' ')"), script)
+  out = system2(file.path(R.home("bin"), "Rscript"), script, stdout = TRUE, stderr = FALSE, timeout = 300)
+  unlink(script)
+  testthat::expect_equal(tail(out, 1), "1 20000 20000 TRUE")
+})

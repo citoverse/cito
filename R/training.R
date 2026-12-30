@@ -79,6 +79,10 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
   metrics = model$training_properties$metrics
   score_train = !is.null(metrics) && (is.null(valid_dl) || isTRUE(model$training_properties$metrics_train))
 
+  if(in_fork() && !is.null(fork_state$trained) && fork_state$trained != Sys.getpid())
+    stop("Training in a forked process (parallel::mclapply(), future::multicore) deadlocks once the parent R session has trained a torch model. ",
+         "Use a PSOCK cluster (parallel::makePSOCKcluster(), future::multisession), callr, or the parallel options of cito (bootstrap_parallel, config_tuning(parallel = )).", call. = FALSE)
+  fork_state$trained = Sys.getpid()
   stopped_early = FALSE
   for (epoch in min(which(is.na(model$losses$train_l))):(epochs+ min(which(is.na(model$losses$train_l))) - 1)) {
     train_l <- c()

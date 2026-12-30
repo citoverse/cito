@@ -212,6 +212,8 @@
 #'
 #' In some cases it may be worthwhile to parallelize bootstrapping, for example if you have a GPU and the neural network is small. Parallelization for bootstrapping can be enabled by setting the `bootstrap_parallel = ...` argument to the desired number of calls to run in parallel.
 #'
+#' The parallel options of cito start fresh R sessions (PSOCK clusters). Forked processes (\code{parallel::mclapply()}, \code{future::multicore}) share torch's thread pools with the parent, which do not survive the fork: cito runs single-threaded in a forked child, which makes fitting and prediction work as long as the parent session has not trained a model. Once it has, training in a forked child would deadlock (mlverse/torch#1044), and cito stops with an error instead. Use a PSOCK cluster (\code{parallel::makePSOCKcluster()}, \code{future::multisession}) or \code{callr} for that.
+#'
 #' # Custom Optimizer and Learning Rate Schedulers
 #'
 #' When training a network, you have the flexibility to customize the optimizer settings and learning rate scheduler to optimize the learning process. In the cito package, you can initialize these configurations using the \code{\link{config_lr_scheduler}} and \code{\link{config_optimizer}} functions.

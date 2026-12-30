@@ -1466,7 +1466,13 @@ check_listable_parameter <- function(parameter, check, vname = checkmate::vname(
   }
 }
 
+# torch's thread pools do not survive fork(): a forked child (mclapply, future::multicore) deadlocks in a multi-threaded
+# op unless it runs single-threaded, and in any backward pass once the parent has trained (#134, mlverse/torch#1044)
+fork_state = new.env()
+in_fork = function() utils::getFromNamespace("isChild", "parallel")()
+
 check_device = function(device) {
+  if(in_fork()) torch::torch_set_num_threads(1L)
   if(device == "cuda"){
     if (torch::cuda_is_available()) {
       device <- torch::torch_device("cuda")}
