@@ -203,7 +203,7 @@ testthat::test_that("permutation importance passes the weights and scores softma
   d$y = d$x1 + rnorm(100)
   wl = function(pred, true, weights) weights * (pred - true)^2
   m = dnn(y ~ x1 + x2, data = d, loss = wl, weights = rep(1, 100), epochs = 10L, verbose = FALSE, plot = FALSE)
-  imp = summary(m, importance = "permutation")$importance
+  imp = testthat::expect_warning(summary(m, importance = "permutation"), "no inverse link")$importance
   testthat::expect_true(all(is.finite(imp$importance_1)))
   testthat::expect_gt(imp$importance_1[1], imp$importance_1[2])
   mm = dnn(Species ~ ., data = iris_s, loss = "multinomial", epochs = 10L, lr = 0.05, verbose = FALSE, plot = FALSE)
