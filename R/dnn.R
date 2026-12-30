@@ -214,27 +214,69 @@
 #'
 #' Note: GPU training is optional, and the package can still be used for training on CPU even without CUDA and cuDNN installations.
 #'
-#' # Input masking
+#' # Input masking and conditional predictions
 #'
-#' \code{masking = ~ temp + prec} hides the named predictors at random during training: per row and
-#' minibatch a rate \eqn{p \sim U(0,1)} is drawn and each masked input is hidden with probability \eqn{p}.
-#' A hidden input enters as 0 together with an indicator that it is unknown, so the network learns to
-#' predict from any subset of the masked inputs. \code{NA} in a masked predictor means unknown, in
-#' training and in \code{predict()}. Masked predictors must be numeric and enter the formula only as plain
-#' terms (not in factors, transformations or interactions). The validation rows get one mask drawn once
-#' from the same scheme, so training and validation loss measure the same quantity. Conditional effects
-#' and ALE are computed on the rows without unknown predictors.
+#' Masking trains one network that predicts from any subset of its inputs. It serves two purposes:
+#' predictors that are missing for some sites (in training or at prediction time), and conditional
+#' predictions, where some responses are observed at a site and the others are predicted given them
+#' (e.g. species that were recorded at a site inform the prediction of the species that were not
+#' surveyed). \code{masking} is a one-sided formula with names and \code{+} only: \code{masking = ~ temp + prec}
+#' masks two predictors, \code{masking = ~ .} gives all response columns as inputs, and
+#' \code{masking = ~ . + temp} does both.
 #'
-#' Response columns named in \code{masking} (\code{.} names all of them) are given to the network as
-#' inputs as well, hidden at random in the same way, and scored only where hidden: a model trained this
-#' way predicts each response from the predictors and any subset of the other responses. For a site x
-#' species matrix, \code{dnn(X = env, Y = Y, loss = "bernoulli", masking = ~ .)} is the conditional
-#' multilayer perceptron (MLP++) of the masked community models; \code{predict(fit, Y = Ycond)} conditions
-#' on observed responses and \code{predict(fit)} predicts from the predictors alone. Responses not named
-#' are scored always and are not inputs. \code{NA} in a response column given as input (a species not
-#' surveyed at a site) is unknown and never scored; NA in other columns drops the row as usual. With the
-#' response as input there must be several response columns, the loss must be elementwise and
-#' \code{weights} are not supported. Masking cannot be combined with bootstrap or tuning.
+#' ## The training scheme
+#'
+#' For every row of a minibatch a rate \eqn{p \sim U(0,1)} is drawn, and every masked input of that row
+#' is hidden with probability \eqn{p}. Rows with \eqn{p} near 0 show (almost) everything, rows with
+#' \eqn{p} near 1 hide (almost) everything, so the network sees every amount of missing information
+#' during training. A hidden input enters the network as 0 together with an indicator column that is 1
+#' when the value is unknown, so the network can tell a hidden value from an observed 0. \code{NA} (or
+#' \code{NaN}) in a masked input is unknown in the same way, in training and in \code{predict()}, and
+#' does not drop the row. The rows of the validation set get one mask, drawn once from the same scheme
+#' and kept for the whole training (and for \code{\link{continue_training}} on the same data), so the
+#' training and the validation loss measure the same quantity and the validation loss is comparable
+#' between epochs.
+#'
+#' ## Masked predictors
+#'
+#' Masked predictors must be numeric and enter the formula only as plain terms, not in factors,
+#' transformations (\code{log(x)}, \code{I(x^2)}) or interactions. \code{predict()} with \code{NA} in a
+#' masked predictor predicts without it. \code{\link{conditionalEffects}}, \code{\link{PDP}} and
+#' \code{\link{ALE}} are computed on the rows in which no masked predictor is unknown.
+#'
+#' ## The response as input (MLP++, conditional multi-species predictions)
+#'
+#' Response columns named in \code{masking} are additionally given to the network as inputs, hidden at
+#' random by the same scheme. The loss scores a response column only in the cells where it was hidden:
+#' the network never learns to copy an input to the output, but learns to predict each response from the
+#' predictors and from whatever subset of the other responses is shown. For a site x species matrix,
+#' \code{dnn(X = env, Y = Y, loss = "bernoulli", masking = ~ .)} fits this conditional multilayer
+#' perceptron (MLP++). Responses not named in \code{masking} are no inputs and are scored in every row.
+#' The reported training and validation loss is the mean over the scored cells (in validation pooled
+#' over the whole validation set), so it is not comparable with the loss of a model without masking.
+#'
+#' \code{predict(fit, Y = Ycond)} conditions on observed responses: \code{Ycond} has one row per row of
+#' \code{newdata} and holds the observed values, with \code{NA} for the responses that are to be
+#' predicted. Responses given in \code{Ycond} are not predicted and are returned as \code{NA}.
+#' \code{predict(fit)} without \code{Y} treats all responses as unknown and predicts every response from
+#' the predictors alone (the unconditional prediction, which the network learnt from the rows in which all
+#' responses were hidden). To predict every species given all others, call \code{predict()} once per
+#' species with that species set to \code{NA} in \code{Y}.
+#'
+#' \code{NA} in a response column given as input (a species not surveyed at a site) is unknown and never
+#' scored, so the row is kept; a response column that is \code{NA} in every row stops with an error.
+#' \code{NA} in other response columns drops the row as usual.
+#'
+#' The methods for fitted models use the unconditional prediction: \code{fitted()}, \code{residuals()},
+#' \code{logLik()}, \code{simulate()} and prediction intervals are computed with all responses unknown,
+#' and \code{logLik()} sums over the observed cells only. Permutation importance (\code{summary()}) is
+#' computed with all responses unknown and on the observed cells.
+#'
+#' Restrictions: the response can be given as input only with several response columns, the loss must
+#' be elementwise (\code{"mse"}, \code{"mae"}, \code{"gaussian"}, \code{"bernoulli"}, \code{"poisson"},
+#' \code{"nbinom"} or a custom function), and \code{weights} are not supported. Masking cannot be combined
+#' with \code{bootstrap} or hyperparameter tuning. For images use \code{cnn(masking = ~ .)}, and for
+#' images together with tabular data \code{mmn(masking = )}, which can also hide whole modalities.
 #'
 #' @return An S3 object of class \code{"citodnn"} is returned. It is a list containing everything there is to know about the model and its training process.
 #' The list consists of the following attributes:

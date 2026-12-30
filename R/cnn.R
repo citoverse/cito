@@ -67,6 +67,22 @@
 #'
 #' The architecture of the CNN that will be created and trained by this function is defined by an object of class 'citoarchitecture'. See \code{\link{create_architecture}} for detailed information on how to define and customize your CNN architecture.
 #'
+#' # Masking: the response as input (conditional multi-species predictions)
+#'
+#' \code{masking = ~ .} gives all response columns to the network as inputs (\code{masking = ~ sp1 + sp2}
+#' only the named ones), as in the conditional multilayer perceptron (MLP++) of \code{\link{dnn}}: in
+#' training they are hidden at random with a rate \eqn{p \sim U(0,1)} drawn per row, and the loss scores
+#' them only where hidden. The responses enter after the convolutional layers (after the pretrained model
+#' of \code{\link{transfer}}), next to the image features, as values and unknown indicators, and the
+#' linear layers of the architecture combine both; \code{print()} shows the architecture without these
+#' extra inputs. \code{predict(fit, newdata, Y = Ycond)} conditions on the observed responses (\code{NA} =
+#' unknown) and returns the given ones as \code{NA}; without \code{Y} every response is predicted from
+#' the image alone. \code{NA} in a response column given as input is unknown and never scored. The images
+#' themselves are not masked. Not available with \code{custom} networks or with batch normalization in
+#' the linear layers; the loss must be elementwise and \code{weights} are not supported. The section on
+#' input masking in \code{\link{dnn}} describes the training scheme, the validation loss and the restrictions
+#' in detail.
+#'
 #' # Data Augmentation
 #' Data augmentation is a technique used to improve the generalization of convolutional neural networks (CNNs) by increasing the diversity of the training data through random transformations. This function supports data augmentation through the \code{data_augmentation} argument, which accepts a list containing either user-defined functions or the names of cito's built-in data augmentation functions.
 #' Each user-defined function must take a \code{torch_tensor} as input and return a \code{torch_tensor} with the same shape. The input tensor must have 3 to 5 dimensions with the following structure:

@@ -165,6 +165,8 @@ cells as \code{NA}; without \code{Y} it predicts every species from the other in
 responses are allowed in training and never scored. With the response as input the loss must be
 elementwise (mse, mae, gaussian, bernoulli, poisson, nbinom or a function), and \code{weights} are not
 supported. Validation rows get one fixed response mask; masked predictors are not hidden in validation.
+The section on input masking in \code{\link{dnn}} describes the training scheme, the loss that is
+reported and how \code{predict(..., Y = )} is used for conditional predictions.
 }
 
 \examples{
