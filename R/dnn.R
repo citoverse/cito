@@ -387,19 +387,12 @@ dnn <- function(formula = NULL,
   device <- check_device(device)
 
 
-  if(!is.null(weights)) {
+  # model.matrix() drops rows with NAs, weights and the blocking variable follow them by the row names of the data in get_X_Y()
+  if(!is.null(weights) || !is.null(bootstrap_blocking_variable)) {
+    row_names = rownames(if(!is.null(data)) data.frame(data) else if(is.null(X)) stats::get_all_vars(formula) else if(is.null(Y)) data.frame(X) else cbind(data.frame(Y), data.frame(X)))
     if(is.vector(weights)) weights = matrix(weights, ncol = 1L)
-
-    if(!is.null(data) ) {
-      if(!is.null(rownames(data))) {
-        rownames(weights) = rownames(data)
-      } else {
-        rownames(weights) = 1:nrow(weights)
-      }
-    } else if(!is.null(X) && !is.null(Y)) {
-      # the row names get_X_Y() gives the X/Y interface, which weights are matched by
-      rownames(weights) = rownames(cbind(data.frame(Y), data.frame(X)))
-    }
+    if(!is.null(weights)) rownames(weights) = row_names
+    if(!is.null(bootstrap_blocking_variable)) names(bootstrap_blocking_variable) = row_names
   }
 
   checkmate::assert(checkmate::checkNull(masking), checkmate::checkFormula(masking))
@@ -409,9 +402,6 @@ dnn <- function(formula = NULL,
   # several responses and an elementwise loss: NA cells are not scored, the row stays (rows with NA predictors are removed)
   keep_vars = if(length(responses) > 1 && elementwise_loss(loss)) list(pred = mask_vars$pred, resp = responses) else mask_vars
   n_rows = if(!is.null(data)) nrow(data) else if(!is.null(X)) NROW(X) else NA
-  # model.matrix() drops rows with NAs, the blocking variable has to follow them as the weights do
-  block_by_name = !is.null(bootstrap_blocking_variable) && !is.null(data)
-  if(block_by_name) names(bootstrap_blocking_variable) = rownames(data.frame(data))
 
   tmp_data = get_X_Y_masked(formula, X, Y, data, keep_vars)
   old_formula = tmp_data$old_formula
@@ -428,7 +418,7 @@ dnn <- function(formula = NULL,
   if(!is.null(weights)) {
     weights = weights[rownames(X),,drop=FALSE]
   }
-  if(block_by_name) bootstrap_blocking_variable = unname(bootstrap_blocking_variable[rownames(X)])
+  if(!is.null(bootstrap_blocking_variable)) bootstrap_blocking_variable = unname(bootstrap_blocking_variable[rownames(X)])
 
   if(!is.null(Z)) {
 
@@ -781,6 +771,7 @@ print.citodnnBootstrap <- function(x,...){
 #' @export
 residuals.citodnn <- function(object, type = c("response", "pearson"), ...){
   type = match.arg(type)
+  object = check_model(object)
   mu = stats::fitted(object)
   r = drop(observed(object)) - mu
   if(type == "pearson") r = r / drop(sqrt(response_distribution(object$loss, mu, trials(object))$var))
@@ -800,6 +791,7 @@ observed = function(object) {
 #' @rdname residuals.citodnn
 #' @export
 fitted.citodnn = function(object, ...) {
+  object = check_model(object)
   drop(stats::predict(object, type = "response")[training_rows(object), , drop = FALSE])
 }
 
@@ -837,6 +829,7 @@ stop_bootstrap = function(what) {
 #' @export
 simulate.citodnn = function(object, nsim = 1, seed = NULL, newdata = NULL, size = NULL, ...) {
   if(!is.null(seed)) set.seed(seed)
+  object = check_model(object)
   mu = stats::predict(object, newdata, type = "response")
   if(is.null(newdata)) {
     mu = mu[training_rows(object), , drop = FALSE]
