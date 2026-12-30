@@ -460,6 +460,7 @@ print.citommn <- function(x, ...){
 #' @export
 summary.citommn <- function(object, n_permute = 10L, device = NULL, ...){
   object <- check_model(object)
+  warn_response_input(object)
   out <- list(call = object$call,
               importance = modality_importance(object, n_permute = n_permute, device = device))
   class(out) <- "summary.citommn"

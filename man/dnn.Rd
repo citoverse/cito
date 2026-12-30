@@ -371,8 +371,16 @@ computed with all responses unknown and on the observed cells.
 
 Restrictions: the response can be given as input only with several response columns, the loss must
 be elementwise (\code{"mse"}, \code{"mae"}, \code{"gaussian"}, \code{"bernoulli"}, \code{"poisson"},
-\code{"nbinom"} or a custom function), and \code{weights} are not supported. Masking cannot be combined
-with \code{bootstrap} or hyperparameter tuning. For images use \code{cnn(masking = ~ .)}, and for
+\code{"nbinom"} or a custom function), and \code{weights} are not supported.
+
+Bootstrap and tuning: every bootstrap replicate is a model of its own and draws its own random masks;
+\code{predict(Y = )} on a bootstrapped model conditions every replicate on \code{Y} and aggregates the
+conditional predictions. In hyperparameter tuning, a held-out fold is scored like the validation set: each
+row gets one random mask from the training scheme, the visible responses are given to \code{predict()}, and
+the loss is summed over the hidden cells. \code{summary()} warns that the responses are also inputs: its
+effects and importances refer to the unconditional prediction.
+
+For images use \code{cnn(masking = ~ .)}, and for
 images together with tabular data \code{mmn(masking = )}, which can also hide whole modalities.
 }
 }

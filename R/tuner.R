@@ -59,6 +59,32 @@ config_tuning = function(CV = 5, steps = 10, parallel = FALSE, NGPU = 1, cancel 
 
 
 # a NA loss is an expected outcome for some tuning steps, which are scored as failed instead
+# Summed loss of a held-out fold. With the response as input, each row gets one random mask from the training
+# scheme, the visible responses are given to predict(), and only the hidden cells are scored.
+fold_loss = function(m, newdata, Y, weights, device) {
+  loss = m$loss
+  ms = m$model_properties$masking
+  if(is.null(ms) || length(ms$resp) == 0) {
+    pred = stats::predict(m, newdata = newdata, type = "response")
+    eta = torch::torch_tensor(loss$link(torch::torch_tensor(pred, dtype = torch::torch_float32(), device = "cpu")), dtype = torch::torch_float32(), device = device)
+    l = if(is.null(weights)) loss(eta, Y$to(device = device)) else loss(eta, Y$to(device = device), torch::torch_tensor(weights, device = device))
+    return(as.numeric(l$sum()$cpu()))
+  }
+  Y = as.matrix(Y$cpu())
+  hidden = response_validation_mask(Y, seq_len(nrow(Y)), ms)$mask
+  given = Y[, ms$resp, drop = FALSE]
+  given[hidden] = NA
+  colnames(given) = ms$responses[ms$resp]
+  pred = stats::predict(m, newdata = newdata, Y = given, type = "response")
+  scored = matrix(TRUE, nrow(Y), ncol(Y))
+  scored[, ms$resp] = hidden
+  scored = scored & !is.na(Y)
+  pred[!scored] = 0.5
+  inner = cell_loss(loss)
+  l = as.matrix(torch::with_no_grad(inner(inner$link(torch::torch_tensor(pred, dtype = torch::torch_float32())), torch::torch_tensor(replace(Y, is.na(Y), 0), dtype = torch::torch_float32()))))
+  sum(l[scored])
+}
+
 muffle_na_loss = function(expr) {
   withCallingHandlers(expr, cito_loss_na = function(w) invokeRestart("muffleWarning"))
 }
@@ -149,17 +175,7 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
             tune_df$test[i] = Inf
             break
           } else {
-            pred = stats::predict(m, newdata = data[cv,,drop=FALSE], type = "response")
-            if(is.null(weights)) {
-              tune_df$test[i] = tune_df$test[i]+as.numeric(
-                loss.fkt(torch::torch_tensor(loss.fkt$link(torch::torch_tensor(pred, dtype=torch::torch_float32(), device = "cpu")), dtype=torch::torch_float32(), device = device),
-                         Y_torch[cv]$to(device = device))$sum()$cpu())
-            } else {
-              tune_df$test[i] = tune_df$test[i]+as.numeric(
-                loss.fkt(torch::torch_tensor(loss.fkt$link(torch::torch_tensor(pred, dtype=torch::torch_float32(), device = "cpu")), dtype=torch::torch_float32(), device = device),
-                         Y_torch[cv]$to(device = device),
-                         torch::torch_tensor(weights, device = device)[cv,drop=FALSE])$sum()$cpu())
-            }
+            tune_df$test[i] = tune_df$test[i] + fold_loss(m, data[cv,,drop=FALSE], Y_torch[cv], if(is.null(weights)) NULL else weights[cv, , drop = FALSE], device)
           }
         }
       pb$tick(tokens = list(hp = format_hp, test_loss = round(tune_df$test[i], digits = 3)))
@@ -228,17 +244,7 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
           tune_df$test[i] = Inf
           break
         } else {
-          pred = stats::predict(m, newdata = data[cv,,drop=FALSE], type = "response")
-          if(is.null(weights)) {
-            tune_df$test[i] = tune_df$test[i]+as.numeric(
-              loss.fkt(torch::torch_tensor(loss.fkt$link(torch::torch_tensor(pred, dtype=torch::torch_float32(), device = "cpu")), dtype=torch::torch_float32(), device = device), Y_torch[cv]$to(device = device))$sum()$cpu())
-          } else {
-            tune_df$test[i] = tune_df$test[i]+as.numeric(
-              loss.fkt(torch::torch_tensor(loss.fkt$link(torch::torch_tensor(pred, dtype=torch::torch_float32(), device = "cpu")), dtype=torch::torch_float32(), device = device),
-                       Y_torch[cv]$to(device = device),
-                       torch::torch_tensor(weights[cv, , drop = FALSE], device = device)
-                       )$sum()$cpu())
-          }
+          tune_df$test[i] = tune_df$test[i] + fold_loss(m, data[cv,,drop=FALSE], Y_torch[cv], if(is.null(weights)) NULL else weights[cv, , drop = FALSE], device)
         }
       }
       return(tune_df[i,])

@@ -282,7 +282,8 @@ c(all_inputs = mean(logloss(both, PAtest)), without_bio1 = mean(logloss(no_bio1,
 * The response can be given as input only with several response columns, the loss must be elementwise
   (`"mse"`, `"mae"`, `"gaussian"`, `"bernoulli"`, `"poisson"`, `"nbinom"` or a custom function), and
   `weights` are not supported.
-* Masking cannot yet be combined with `bootstrap` or hyperparameter tuning.
+* With `bootstrap`, every replicate draws its own masks; in hyperparameter tuning, a held-out fold is scored on the
+  cells hidden by one random mask per row. `bootstrap` and tuning are available in `dnn()` only.
 * In `mmn()`, masked predictors are not hidden in the validation rows, and modalities that are loaded
   lazily from files are not masked in validation.
 

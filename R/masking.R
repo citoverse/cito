@@ -458,3 +458,10 @@ draw_validation_mask = function(Y, valid, masking) {
 }
 
 # The input streams in the batch layout of TNN: modality streams, value and known per tokens() group,
+
+# effects and importances of summary() are computed with every response unknown, i.e. unconditional
+warn_response_input = function(object) {
+  m = object$model_properties$masking
+  if(!is.null(m) && length(m$resp) > 0)
+    warning("The responses are also inputs of this model (masking). summary() computes effects and importances with all responses unknown, i.e. for the unconditional prediction, and reports no conditional gain.", call. = FALSE)
+}

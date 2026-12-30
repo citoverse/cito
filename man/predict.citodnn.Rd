@@ -28,6 +28,7 @@
   interval = c("none", "confidence", "prediction"),
   level = 0.95,
   nsim = NULL,
+  Y = NULL,
   ...
 )
 }
@@ -50,7 +51,8 @@
 
 \item{Y}{Only for a model whose \code{masking} gives the response as input: a matrix of the observed
 response values to condition on, columns matched by name; \code{NA} cells are predicted, given cells
-are returned as \code{NA}. \code{NULL} predicts every response from the predictors alone.}
+are returned as \code{NA}. \code{NULL} predicts every response from the predictors alone. For a
+bootstrapped model, every replicate conditions on \code{Y} and the conditional predictions are aggregated.}
 
 \item{...}{additional arguments}
 

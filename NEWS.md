@@ -12,6 +12,7 @@
 * mmn(masking = ) also masks single predictors of dnn() terms and gives the response as input (the conditional MLP++ with images and other modalities): mmn(Y ~ dnn(~ ., data = env) + cnn(X = s2), masking = ~ . + bio1 + s2), predict(..., Y = ) conditions on observed species
 * cnn(masking = ~ .) gives the response columns as inputs next to the image features (the conditional MLP++ for images, also after transfer()); predict(..., Y = ) conditions on observed species
 * butterflies dataset (55 species at 2609 sites)
+* `dnn(masking = )` with `bootstrap` and hyperparameter tuning: every replicate draws its own masks and `predict(Y = )` on a bootstrapped model aggregates the conditional predictions; a tuning fold is scored on the cells hidden by one random mask per row. `summary()` warns when the responses are also inputs.
 
 ## Bug fixes
 * `continue_training()` of a `cnn()` or `mmn()` dropped the data augmentation of the original fit.

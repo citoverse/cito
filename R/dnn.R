@@ -278,8 +278,16 @@
 #'
 #' Restrictions: the response can be given as input only with several response columns, the loss must
 #' be elementwise (\code{"mse"}, \code{"mae"}, \code{"gaussian"}, \code{"bernoulli"}, \code{"poisson"},
-#' \code{"nbinom"} or a custom function), and \code{weights} are not supported. Masking cannot be combined
-#' with \code{bootstrap} or hyperparameter tuning. For images use \code{cnn(masking = ~ .)}, and for
+#' \code{"nbinom"} or a custom function), and \code{weights} are not supported.
+#'
+#' Bootstrap and tuning: every bootstrap replicate is a model of its own and draws its own random masks;
+#' \code{predict(Y = )} on a bootstrapped model conditions every replicate on \code{Y} and aggregates the
+#' conditional predictions. In hyperparameter tuning, a held-out fold is scored like the validation set: each
+#' row gets one random mask from the training scheme, the visible responses are given to \code{predict()}, and
+#' the loss is summed over the hidden cells. \code{summary()} warns that the responses are also inputs: its
+#' effects and importances refer to the unconditional prediction.
+#'
+#' For images use \code{cnn(masking = ~ .)}, and for
 #' images together with tabular data \code{mmn(masking = )}, which can also hide whole modalities.
 #'
 #' @return An S3 object of class \code{"citodnn"} is returned. It is a list containing everything there is to know about the model and its training process.
@@ -453,10 +461,9 @@ dnn <- function(formula = NULL,
   }
 
   if(!is.na(n_rows) && nrow(X) < n_rows) message(n_rows - nrow(X), " of ", n_rows, " rows contain NA and were removed.")
-  if(!is.null(masking)) {
-    if((!is.null(bootstrap) && !isFALSE(bootstrap) && bootstrap > 0) || length(tuner) != 0) stop("'masking' cannot be combined with bootstrap or tuning.", call. = FALSE)
-    masking = dnn_masking(mask_vars, masking, X, Y, formula)
-  }
+  # bootstrap replicates and tuning folds are dnn() calls of their own and draw their own masks
+  masking_formula = masking
+  if(!is.null(masking)) masking = dnn_masking(mask_vars, masking, X, Y, formula)
   if(!is.null(masking) && length(masking$resp) > 0) {
     loss_obj <- response_input_loss(loss, Y, custom_parameters, baseloss, weights)
   } else {
@@ -485,6 +492,7 @@ dnn <- function(formula = NULL,
     parameters = mget(names(formals()), environment())
     parameters[c("X", "Y")] = NULL
     parameters$device = device_old
+    parameters$masking = masking_formula
     model = tuning_function(tuner, parameters, X, Y, Z, weights, data, old_formula, tuning, Y_torch, loss, device_old) # add Z....
     if(inherits(model, c("citodnn", "citodnnBootstrap"))) {
       terms = model$call$formula
@@ -657,7 +665,7 @@ dnn <- function(formula = NULL,
           bias = bias, validation = validation, lambda = lambda, alpha = alpha, lr = lr, dropout = dropout, hooks = hooks,
           optimizer = optimizer, batchsize = batchsize, shuffle = shuffle, epochs = epochs, plot = FALSE, verbose = FALSE,
           bootstrap = NULL, device = device_old, custom_parameters = custom_parameters, lr_scheduler = lr_scheduler, early_stopping = early_stopping, baseloss = baseloss, burnin = burnin,
-          bootstrap_parallel = FALSE, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE]
+          bootstrap_parallel = FALSE, masking = masking_formula, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE]
         )))
         m$data$ordered_lvls = tmp_data$ordered_lvls
         pb$tick()
@@ -691,7 +699,7 @@ dnn <- function(formula = NULL,
           bias = bias, validation = validation,lambda = lambda, alpha = alpha,lr = lr, dropout = dropout, hooks = hooks,
           optimizer = optimizer,batchsize = batchsize,shuffle = shuffle, epochs = epochs, plot = FALSE, verbose = FALSE,
           bootstrap = NULL, device = device_old, custom_parameters = custom_parameters, lr_scheduler = lr_scheduler, early_stopping = early_stopping, baseloss = baseloss, burnin = burnin,
-          bootstrap_parallel = FALSE, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE]
+          bootstrap_parallel = FALSE, masking = masking_formula, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE]
         )))
         m$data$ordered_lvls = tmp_data$ordered_lvls
         slim_replicate(m, indices, source)
@@ -896,6 +904,7 @@ summary.citodnn <- function(object,
                             type = c("response", "link"),
                             ...){
   object <- check_model(object)
+  warn_response_input(object)
   out <- list()
   type <- match.arg(type)
   importance = match.arg(importance)
@@ -984,6 +993,7 @@ print.summary.citodnn <- function(x, ... ){
 #' @export
 summary.citodnnBootstrap <- function(object,importance = c("ce", "permutation"), n_permute = 10, device = NULL, adjust_se = FALSE, type = c("response", "link"), ...){
   object$models <- lapply(converged_models(object, min = 2L), check_model)
+  warn_response_input(object$models[[1]])
   importance = match.arg(importance)
   type <- match.arg(type)
   out <- list()
@@ -1190,7 +1200,8 @@ coef.citodnnBootstrap <- function(object, ...) {
 #' @param nsim draws per bootstrap replicate for \code{interval = "prediction"}, by default so that there are at least 1000 draws in total. The pooled draws are held in memory at once, n x responses x (replicates x nsim) values
 #' @param Y Only for a model whose \code{masking} gives the response as input: a matrix of the observed
 #'   response values to condition on, columns matched by name; \code{NA} cells are predicted, given cells
-#'   are returned as \code{NA}. \code{NULL} predicts every response from the predictors alone.
+#'   are returned as \code{NA}. \code{NULL} predicts every response from the predictors alone. For a
+#'   bootstrapped model, every replicate conditions on \code{Y} and the conditional predictions are aggregated.
 #' @param ... additional arguments
 #' @return prediction matrix. With \code{interval}, a matrix with the columns fit, lwr and upr for one response, otherwise a list of three matrices fit, lwr and upr.
 #' The standard deviation or dispersion of the loss is fitted on the training data, so prediction intervals can be too narrow when the network overfits.
@@ -1327,7 +1338,8 @@ predict.citodnnBootstrap <- function(object,
                                      reduce = c("mean", "median", "none"),
                                      interval = c("none", "confidence", "prediction"),
                                      level = 0.95,
-                                     nsim = NULL, ...) {
+                                     nsim = NULL,
+                                     Y = NULL, ...) {
 
   # without newdata every replicate would predict its own resampled rows
   if(is.null(newdata)) newdata = object$data$data
@@ -1349,7 +1361,7 @@ predict.citodnnBootstrap <- function(object,
 
   # a factor per replicate cannot be aggregated, so for type = "class" the replicates are
   # averaged on the response scale and the class is taken from the aggregate
-  predictions = lapply(converged_models(object), function(m) stats::predict(m, newdata = newdata, type = if(type == "class") "response" else type, device = device, batchsize = batchsize))
+  predictions = lapply(converged_models(object), function(m) stats::predict(m, newdata = newdata, type = if(type == "class") "response" else type, device = device, batchsize = batchsize, Y = Y))
   predictions = abind::abind(predictions, along = 0L)
 
   if(reduce == "none") return(predictions)
