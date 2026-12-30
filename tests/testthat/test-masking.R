@@ -259,3 +259,59 @@ test_that("mmn() masking of predictors and responses works through the S3 surfac
   d2$Y[, 3] = NA
   expect_error(do.call(mmn, modifyList(pars, list(dataList = list(Y = d2$Y, env = d$env, img = d$img)))), "never observed")
 })
+
+test_that("cnn() with the response as input works through the S3 surface and refuses what it cannot do", {
+  skip_if_no_torch()
+  d = mmn_species(200, 1, 3)
+  d$Y[sample(length(d$Y), 40)] = NA
+  arch = create_architecture(conv(2), linear(4))
+  pars = list(X = d$img, Y = d$Y, architecture = arch, loss = "bernoulli", masking = ~ .,
+              epochs = 2L, validation = 0.2, plot = FALSE, verbose = FALSE)
+  wrap_cnn(pars)
+  fit = do.call(cnn, pars)
+  expect_equal(fit$model_properties$masking$resp, 1:6)
+  expect_output(print(fit), "responses given as input")
+  Yg = d$Y
+  Yg[, 1] = NA
+  p = predict(fit, Y = Yg)
+  expect_equal(as.vector(is.na(p)), as.vector(!is.na(Yg)))
+  expect_equal(dim(predict(fit, return_embeddings = TRUE)), c(200L, 32L))
+  f = tempfile(fileext = ".rds")
+  saveRDS(fit, f)
+  expect_equal(predict(readRDS(f), Y = Yg), p)
+  sub = modifyList(pars, list(masking = ~ sp2 + sp4))
+  fit2 = do.call(cnn, modifyList(sub, list(Y = replace(d$Y, is.na(d$Y), 0L))))
+  expect_equal(fit2$model_properties$masking$resp, c(2L, 4L))
+  expect_true(all(is.na(predict(fit2, Y = d$Y[, c("sp2", "sp4")])[, c(2, 4)][!is.na(d$Y[, c(2, 4)])])))
+  expect_error(do.call(cnn, sub), "only in response columns given as input")
+  expect_error(do.call(cnn, modifyList(pars, list(masking = ~ b1))), "names response columns only")
+  expect_error(do.call(cnn, modifyList(pars, list(Y = d$Y[, 1, drop = FALSE]))), "several response columns")
+  expect_error(do.call(cnn, modifyList(pars, list(loss = "mvp"))), "elementwise")
+  expect_error(predict(do.call(cnn, modifyList(pars, list(masking = NULL, Y = replace(d$Y, is.na(d$Y), 0L)))), Y = Yg), "needs a model")
+  expect_warning(mmn(Y ~ cnn(X = img, architecture = arch, masking = ~ .), dataList = list(Y = replace(d$Y, is.na(d$Y), 0L), img = d$img),
+                     loss = "bernoulli", epochs = 1L, plot = FALSE, verbose = FALSE), "'masking' here has no effect")
+})
+
+test_that("cnn() with the response as input predicts a species better given the others, also after transfer()", {
+  skip_if_no_torch()
+  skip_if_not_extended()
+  d = mmn_species(1500, 2, 1)
+  tr = 1:1200
+  te = 1201:1500
+  torch::torch_manual_seed(1)
+  fit = cnn(d$img[tr, , , , drop = FALSE], d$Y[tr, ], create_architecture(conv(4), linear(16)), loss = "bernoulli",
+            masking = ~ ., epochs = 40L, lr = 0.01, optimizer = "adam", validation = 0.1, verbose = FALSE, plot = FALSE)
+  nd = d$img[te, , , , drop = FALSE]
+  Y = d$Y[te, ]
+  ll = function(p) -mean(Y * log(p) + (1 - Y) * log(1 - p))
+  cond = sapply(1:6, function(j) {
+    Yg = Y
+    Yg[, j] = NA
+    predict(fit, nd, Y = Yg, type = "response")[, j]
+  })
+  expect_lt(ll(cond), ll(predict(fit, nd, type = "response")) - 0.03)
+  img3 = array(rnorm(60 * 3 * 32 * 32), c(60, 3, 32, 32))
+  tf = cnn(img3, d$Y[1:60, ], create_architecture(transfer("resnet18", pretrained = FALSE), linear(8)), loss = "bernoulli",
+           masking = ~ ., epochs = 1L, verbose = FALSE, plot = FALSE)
+  expect_equal(dim(predict(tf, img3, Y = d$Y[1:60, ])), c(60L, 6L))
+})
