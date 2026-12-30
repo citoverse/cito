@@ -21,7 +21,7 @@
 #' @param data_augmentation A list of functions used for data augmentation. Elements must be either functions or strings corresponding to inbuilt data augmentation functions. See details for more information.
 #' @param epochs Number of epochs to train the model. Default is 100.
 #' @param weights weights or other values (can be also a matrix) that the likelihood has access to
-#' @param early_stopping Number of epochs with no improvement after which training will be stopped. Default is Inf.
+#' @param early_stopping Number of epochs with no improvement after which training will be stopped; the model then uses the weights of the best epoch, see \code{\link{dnn}}. Default is Inf.
 #' @param burnin Number of epochs after which the training stops if the loss is still above the baseloss. Default is Inf.
 #' @param baseloss Baseloss used for burnin and plot. If NULL, the baseloss corresponds to intercept only models. Default is NULL.
 #' @param device Device to be used for training. Options are "cpu", "cuda", and "mps". Default is "cpu".
@@ -433,11 +433,12 @@ predict.citocnn <- function(object,
 
   # collected and bound once, rbind() per batch is quadratic in the number of batches (#132)
   pred <- list()
-  coro::loop(for(b in dl) {
+  # no autograd graph: it would hold the activations of every batch until the next one
+  torch::with_no_grad(coro::loop(for(b in dl) {
     b <- lapply(b, function(x) x$to(device = device, non_blocking = TRUE))
     out <- if(is.null(m)) object$net(b[[1]], return_embeddings = return_embeddings) else object$net(b[[1]], b[[2]], return_embeddings = return_embeddings)
     pred[[length(pred) + 1]] <- torch::as_array(link(out)$to(device="cpu"))
-  })
+  }))
   pred <- do.call(rbind, pred)
 
   if(!is.null(sample_names)) rownames(pred) <- sample_names

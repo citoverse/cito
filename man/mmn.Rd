@@ -80,7 +80,7 @@ mmn(
 
 \item{weights}{weights or other values (can be also a matrix) that the likelihood has access to.}
 
-\item{early_stopping}{Number of epochs with no improvement after which training will be stopped. Default is Inf.}
+\item{early_stopping}{Number of epochs with no improvement after which training will be stopped; the model then uses the weights of the best epoch, see \code{\link{dnn}}. Default is Inf.}
 
 \item{burnin}{Number of epochs after which the training stops if the loss is still above the baseloss. Default is Inf.}
 

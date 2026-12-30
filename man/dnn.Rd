@@ -86,7 +86,7 @@ With \code{bootstrap}, the validation rows are held out once, before resampling,
 
 \item{weights}{weights or other values (can be also a matrix) that the likelihood has access to. Only custom loss functions with a \code{weights} argument accept them.}
 
-\item{early_stopping}{if set to an integer, training stops when the loss has increased for the specified number of epochs in a row. The validation loss is used when a validation set is available, otherwise the training loss is used.}
+\item{early_stopping}{if set to an integer, training stops when the loss has not improved on its best value for the specified number of epochs. The validation loss is used when a validation set is available, otherwise the training loss is used. When training stops early, the model uses the weights of the best epoch (\code{use_model_epoch = "best"}); \code{continue_training()} continues from the last epoch.}
 
 \item{burnin}{training is aborted if the training loss is not below the baseline loss after burnin epochs}
 

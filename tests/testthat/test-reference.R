@@ -238,8 +238,15 @@ testthat::test_that("early stopping stops early_stopping epochs after the best v
   testthat::expect_length(preds, r$last)
   testthat::expect_gt(max(abs(preds[[r$last]] - preds[[r$best]])), 1e-3)
   m = r$m
+  testthat::expect_equal(m$use_model_epoch, "best")
+  testthat::expect_equal(as.vector(predict(m)), as.vector(preds[[r$best]]), tolerance = 1e-6)
+  m$use_model_epoch = "last"
+  testthat::expect_equal(as.vector(predict(m)), as.vector(preds[[r$last]]), tolerance = 1e-6)
   m$use_model_epoch = "best"
   testthat::expect_equal(as.vector(predict(m)), as.vector(preds[[r$best]]), tolerance = 1e-6)
+  # the stopping rule still holds after one more epoch, so the best epoch stays in use; without it the last one is used
+  testthat::expect_equal(continue_training(r$m, epochs = 1L, verbose = FALSE)$use_model_epoch, "best")
+  testthat::expect_equal(continue_training(r$m, epochs = 1L, changed_params = list(early_stopping = Inf), verbose = FALSE)$use_model_epoch, "last")
 })
 
 

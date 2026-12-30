@@ -22,7 +22,7 @@
 #' @param shuffle if TRUE, data in each batch gets reshuffled every epoch
 #' @param epochs epochs the training goes on for
 #' @param weights weights or other values (can be also a matrix) that the likelihood has access to. Only custom loss functions with a \code{weights} argument accept them.
-#' @param early_stopping if set to an integer, training stops when the loss has increased for the specified number of epochs in a row. The validation loss is used when a validation set is available, otherwise the training loss is used.
+#' @param early_stopping if set to an integer, training stops when the loss has not improved on its best value for the specified number of epochs. The validation loss is used when a validation set is available, otherwise the training loss is used. When training stops early, the model uses the weights of the best epoch (\code{use_model_epoch = "best"}); \code{continue_training()} continues from the last epoch.
 #' @param burnin training is aborted if the training loss is not below the baseline loss after burnin epochs
 #' @param baseloss baseloss, if null baseloss corresponds to intercept only models
 #' @param device device on which network should be trained on. mps correspond to M1/M2 GPU devices.
@@ -1362,11 +1362,12 @@ predict.citodnn <- function(object,
 
   # collected and bound once, rbind() per batch is quadratic in the number of batches (#132)
   pred <- list()
-  coro::loop(for(b in dl) {
+  # no autograd graph: it would hold the activations of every batch until the next one
+  torch::with_no_grad(coro::loop(for(b in dl) {
     if(is.null(Z)) out <- object$net(b[[1]]$to(device = device, non_blocking= TRUE), return_embeddings = return_embeddings)
     else out <- object$net(b[[1]]$to(device = device, non_blocking= TRUE), b[[2]]$to(device = device, non_blocking = TRUE), return_embeddings = return_embeddings)
     pred[[length(pred) + 1]] <- torch::as_array(link(out)$to(device="cpu"))
-  })
+  }))
   pred <- do.call(rbind, pred)
 
   if(!return_embeddings) {

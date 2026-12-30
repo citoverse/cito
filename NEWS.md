@@ -1,6 +1,7 @@
 # cito 1.4 (development)
 
 ## Changed behaviour
+* When `early_stopping` stops the training, the model uses the weights of the best epoch (`use_model_epoch = "best"`) instead of those of the last epoch, which lie `early_stopping` epochs past the best one; `predict()`, `summary()` and the xAI methods change with it. `continue_training()` continues from the last epoch as before. `m$use_model_epoch = "last"` restores the old result.
 * NA in a response is no longer a reason to drop the row: with several response columns and an elementwise loss (mse, mae, gaussian, bernoulli, poisson, nbinom, custom), `dnn()`, `cnn()` and `mmn()` score only the observed cells, so a site with one unsurveyed species keeps its other species. Before, `dnn()` removed the whole row without a message (1.7 % NA cells removed 31 % of the rows in one example) and `cnn()` stopped. Rows that are still removed (NA in a predictor, NA with a joint loss) are reported with a message. Old results are reproduced with `complete.cases()` before fitting. Tuning, bootstrap and `continue_training()` keep the rows as well.
 * `predict(type = "response")` of an mvp model returns the marginal occurrence probability, `Phi(eta / sqrt(1 + |L_j|^2))` with the latent factors integrated out, instead of the probability at latent factors of zero, which was too extreme for species with large loadings (in one simulation the RMSE to the true probability fell from 0.168 to 0.042). Everything computed on the response scale changes with it (log-loss, calibration); per-species AUC and `type = "class"` do not.
 
@@ -19,6 +20,7 @@
 * `dnn()`, `cnn()` and `mmn()` get `metrics = `: performance metrics per epoch next to the loss, built-in (`"auc"`, `"logloss"`, `"tjur"`, `"accuracy"`, `"rmse"`, `"r2"`, `"spearman"`, by loss) or custom `function(pred, true)`, computed on the validation set from the predictions of the validation loop, shown in the epoch line, print() and a second panel of the training plot, and stored per response in `fit$metrics`; `metrics_train = TRUE` adds approximate training metrics. Early stopping stays on the loss (#171)
 
 ## Bug fixes
+* `predict()` of `dnn()`, `cnn()` and `mmn()` and the permutation importance of `mmn()` ran with autograd on, so every batch built a graph of its activations; they now run under `torch::with_no_grad()`.
 * `predict(type = "response")` with a custom loss function returned the link scale without saying so; it now warns (once for a bootstrapped model) and points to the `nn_module` form with an inverse link (#165).
 * `dnn(bootstrap = , validation = )`: each replicate drew its validation rows from its own resampled data, so a row drawn twice could be in the validation and the training part at once (38-63 % of the validation rows in one example) and early stopping was measured partly on training data. The validation rows (or blocks, with `bootstrap_blocking_variable`) are now held out once before resampling; every replicate is bootstrapped from the rest and validated on the same rows (#170).
 * `continue_training()` of a `cnn()` or `mmn()` dropped the data augmentation of the original fit.

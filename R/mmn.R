@@ -22,7 +22,7 @@
 #' @param sync_augmentation if TRUE (default), all images of a sample get the same random transformation, see the section on data augmentation.
 #' @param epochs Number of epochs to train the model. Default is 100.
 #' @param weights weights or other values (can be also a matrix) that the likelihood has access to.
-#' @param early_stopping Number of epochs with no improvement after which training will be stopped. Default is Inf.
+#' @param early_stopping Number of epochs with no improvement after which training will be stopped; the model then uses the weights of the best epoch, see \code{\link{dnn}}. Default is Inf.
 #' @param burnin Number of epochs after which the training stops if the loss is still above the baseloss. Default is Inf.
 #' @param baseloss Baseloss used for burnin and plot. If NULL, the baseloss corresponds to intercept only models. Default is NULL.
 #' @param device Device to be used for training. Options are "cpu", "cuda", and "mps". Default is "cpu".
@@ -416,10 +416,11 @@ predict.citommn <- function(object,
 
   # collected and bound once, rbind() per batch is quadratic in the number of batches (#132)
   pred <- list()
-  coro::loop(for(b in dl) {
+  # no autograd graph: it would hold the activations of every batch until the next one
+  torch::with_no_grad(coro::loop(for(b in dl) {
     b <- lapply(b, function(x) x$to(device=device, non_blocking= TRUE))
     pred[[length(pred) + 1]] <- torch::as_array(link(object$net(b, return_embeddings = return_embeddings))$to(device="cpu"))
-  })
+  }))
   pred <- do.call(rbind, pred)
 
   if(!is.null(sample_names) && length(sample_names) == nrow(pred)) rownames(pred) <- sample_names
@@ -537,7 +538,7 @@ modality_importance <- function(object, n_permute = 10L, device = NULL, batchsiz
                                                from_folder = any(vapply(ins, lazy_input, logical(1))))))
     total <- 0
     count <- 0
-    coro::loop(for(b in dl) {
+    torch::with_no_grad(coro::loop(for(b in dl) {
       b <- lapply(b, function(z) z$to(device = device, non_blocking = TRUE))
       if(is.null(weights)) {
         l <- score(object$net(b[-length(b)]), b[[length(b)]])$mean()
@@ -546,7 +547,7 @@ modality_importance <- function(object, n_permute = 10L, device = NULL, batchsiz
       }
       total <- total + as.numeric(l)*dim(b[[length(b)]])[1]
       count <- count + dim(b[[length(b)]])[1]
-    })
+    }))
     total/count
   }
 

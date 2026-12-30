@@ -79,6 +79,7 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
   metrics = model$training_properties$metrics
   score_train = !is.null(metrics) && (is.null(valid_dl) || isTRUE(model$training_properties$metrics_train))
 
+  stopped_early = FALSE
   for (epoch in min(which(is.na(model$losses$train_l))):(epochs+ min(which(is.na(model$losses$train_l))) - 1)) {
     train_l <- c()
     train_batches = list()
@@ -243,6 +244,7 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
 
     ### early stopping ###
     if(counter >= model$training_properties$early_stopping) {
+      stopped_early = TRUE
       break
     }
     counter = counter + 1
@@ -263,9 +265,15 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
     write_checkpoint(checkpoints$path, "state.rds", checkpoint_state(model, sum(!is.na(model$losses$train_l)), optimizer, scheduler, parameters), compress = FALSE)
   }
 
-  model$use_model_epoch <- "last"
-  model$loaded_model_epoch <- "last"
-  model$net$cito_loaded_epoch = "last"
+  # early stopping ran on past the best epoch by its patience, so the model continues with the weights of the best epoch
+  use = if(stopped_early) "best" else "last"
+  if(stopped_early) {
+    model$net$load_state_dict(torch::torch_load(model$best_epoch_net_state_dict))
+    model$loss$load_state_dict(torch::torch_load(model$best_epoch_loss_state_dict))
+  }
+  model$use_model_epoch <- use
+  model$loaded_model_epoch <- use
+  model$net$cito_loaded_epoch = use
 
   model$net$eval()
   model$loss$eval()
