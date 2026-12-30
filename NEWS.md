@@ -14,6 +14,7 @@
 * butterflies dataset (55 species at 2609 sites)
 
 ## Bug fixes
+* `continue_training()` of a `cnn()` or `mmn()` dropped the data augmentation of the original fit.
 * `residuals()` and `fitted()` of an `mmn()` model returned NULL; they now work as for `dnn()`, on the training rows.
 
 # cito 1.3

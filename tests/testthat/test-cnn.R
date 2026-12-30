@@ -247,3 +247,28 @@ testthat::test_that("CNN folder inputs png/jpeg and tiffs", {
   .m = continue_training(m, X = X, Y = runif(5), epochs = 2L, verbose = FALSE)
   .m = continue_training(m, X = dirs[["tiff"]], Y = Y, epochs = 2L, verbose = FALSE)
 })
+
+
+testthat::test_that("continue_training() keeps the data augmentation", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(7)
+  n = 30
+  img = array(runif(n * 36), c(n, 1, 6, 6))
+  arch = create_architecture(conv(2), linear(4))
+  calls = new.env()
+  calls$n = 0
+  count = function(x) {
+    calls$n = calls$n + 1
+    x
+  }
+  m = cnn(img, rnorm(n), arch, loss = "mse", epochs = 1L, data_augmentation = list(count), verbose = FALSE, plot = FALSE)
+  calls$n = 0
+  m = continue_training(m, epochs = 1L, verbose = FALSE)
+  testthat::expect_gt(calls$n, 0)
+  m = mmn(y ~ cnn(X = img, architecture = arch), dataList = list(y = rnorm(n), img = img), loss = "mse", epochs = 1L,
+          data_augmentation = list(count), verbose = FALSE, plot = FALSE)
+  calls$n = 0
+  m = continue_training(m, epochs = 1L, verbose = FALSE)
+  testthat::expect_gt(calls$n, 0)
+})
