@@ -28,8 +28,8 @@
 #' @param plot Whether to plot the training progress. Default is TRUE.
 #' @param verbose Whether to print detailed training progress. Default is TRUE.
 #' @param num_threads (integer) Number of threads the compiled image decoder uses per batch for folder inputs, and the number of reader threads for raster inputs from \code{\link{raster_patches}}. Default is 4.
-#' @param masking \code{NULL} or a one-sided formula naming the modalities that are hidden at random
-#'   during training, see the section on modality masking.
+#' @param masking \code{NULL} or a one-sided formula naming the modalities, predictors of \code{dnn()} terms
+#'   and responses (\code{.} = all) that are hidden at random during training, see the sections on masking.
 #'
 #' @return An S3 object of class \code{"citommn"} is returned. It is a list containing everything there is to know about the model and its training process.
 #' The list consists of the following attributes:
@@ -89,6 +89,21 @@
 #' of a masked modality that contains any \code{NA} is unknown, in training and in \code{predict()}: a
 #' single missing pixel switches the whole image off for that row, so fill nodata before. The validation
 #' rows get one mask drawn once from the same scheme (not applied to modalities loaded lazily from files).
+#'
+#' # Masking predictors and the response (conditional multi-species predictions):
+#'
+#' \code{masking} can also name numeric predictors of a \code{dnn()} term and response columns (\code{.}
+#' names all of them), and mix them with modalities, e.g.
+#' \code{mmn(Y ~ dnn(~ ., data = env) + cnn(X = s2, ...), masking = ~ . + bio1 + s2)}. All masked units of a
+#' row share its rate \eqn{p}. A masked predictor is hidden cell by cell and enters as 0 plus an unknown
+#' indicator; \code{NA} in it is unknown instead of dropping the row. Response columns named in
+#' \code{masking} are given to the fusion network as inputs, hidden at random, and the loss scores only
+#' the hidden cells: this is the conditional MLP++ of \code{\link{dnn}} with images and other modalities.
+#' \code{predict(..., Y = )} conditions on the observed species (\code{NA} = unknown) and returns the given
+#' cells as \code{NA}; without \code{Y} it predicts every species from the other inputs alone. \code{NA}
+#' responses are allowed in training and never scored. With the response as input the loss must be
+#' elementwise (mse, mae, gaussian, bernoulli, poisson, nbinom or a function), and \code{weights} are not
+#' supported. Validation rows get one fixed response mask; masked predictors are not hidden in validation.
 #'
 #' @import checkmate
 #' @example /inst/examples/mmn-example.R
@@ -177,19 +192,28 @@ mmn <- function(formula,
   if(is.character(loss)) loss <- match.arg(loss)
   if(!is.null(weights))
     weights <- matrix(weights, nrow = if(is.null(nrow(Y))) length(Y) else nrow(Y))
-  loss_obj <- get_loss(loss, Y, custom_parameters, baseloss, weights)
+  checkmate::assert(checkmate::checkNull(masking), checkmate::checkFormula(masking))
+  masking <- mmn_masking(masking, formula[[3]], dataList, response_names(NULL, Y))
+  if(length(masking$resp) > 0) {
+    if(!is.null(weights)) stop("weights are not supported when the response is given as input.", call. = FALSE)
+    if(!(is.function(loss) || loss %in% c("mse", "mae", "gaussian", "bernoulli", "poisson", "nbinom")))
+      stop("With the response as input the loss must be elementwise: mse, mae, gaussian, bernoulli, poisson, nbinom or a function.", call. = FALSE)
+    loss_obj <- masked_loss(masked_inner_loss(loss, as.matrix(Y), custom_parameters, baseloss))
+  } else {
+    loss_obj <- get_loss(loss, Y, custom_parameters, baseloss, weights)
+  }
   assert_weights_supported(loss, weights)
   baseloss <- loss_obj$baseloss
 
-  checkmate::assert(checkmate::checkNull(masking), checkmate::checkFormula(masking))
-  masking <- mmn_masking(masking, formula[[3]])
-  X <- format_input_data(formula[[3]], dataList, mmn_masked(masking))
+  X <- format_input_data(formula[[3]], dataList, masking)
+  masking <- mmn_mask_columns(masking, attr(X, "colnames"))
   check_newdata_shape(c(X, list(Y)), NULL)
 
   from_folder = any(vapply(X, lazy_input, logical(1)))
   X <- lapply(X, expand_input)
 
-  Y <- loss_obj$format_Y(Y)
+  Y_raw <- Y
+  Y <- format_Y_na(loss_obj, Y)
   # a batchsize of 0 gives a dataloader of length Inf that yields empty batches forever
   if(is.null(batchsize)) batchsize = max(1L, round(0.1*dim(Y)[1]))
 
@@ -207,9 +231,15 @@ mmn <- function(formula,
     }
   }
 
+  resp_hidden <- NULL
+  if(length(masking$resp) > 0) {
+    vm <- mmn_response_validation_mask(Y_raw, valid, masking)
+    valid <- vm$valid
+    resp_hidden <- vm$mask
+  }
   val_hidden <- if(is.null(masking)) NULL else mmn_validation_mask(dim(Y)[1], valid, masking$masked)
   weights_torch <- if(is.null(weights)) NULL else torch::torch_tensor(weights)
-  dls <- build_loaders(mmn_apply_mask(X, val_hidden), Y, weights = weights_torch, valid = valid, batch_size = batchsize, shuffle = shuffle,
+  dls <- build_loaders(c(mmn_apply_mask(X, val_hidden), mmn_response_input(Y_raw, masking, resp_hidden)), Y, weights = weights_torch, valid = valid, batch_size = batchsize, shuffle = shuffle,
                        from_folder = from_folder, data_augmentation = data_augmentation, num_threads = num_threads)
   train_dl <- dls$train_dl
   valid_dl <- dls$valid_dl
@@ -221,6 +251,7 @@ mmn <- function(formula,
                                   activation = fusion_activation,
                                   bias = fusion_bias,
                                   dropout = fusion_dropout)
+  for(j in seq_along(masking$pred_cols)) model_properties$subModules[[j]]$input <- model_properties$subModules[[j]]$input + length(masking$pred_cols[[j]])
   model_properties$masking <- masking
   class(model_properties) <- "citommn_properties"
 
@@ -255,8 +286,11 @@ mmn <- function(formula,
   out$data <- list(dataList=dataList, weights = weights) # weights stored for continue_training() and summary()
   if(length(validation) > 1 || validation != 0) out$data <- append(out$data, list(validation = valid))
   out$data$val_hidden <- val_hidden
+  out$data$resp_hidden <- resp_hidden
   out$model_properties <- model_properties
   out$training_properties <- training_properties
+
+  if(length(masking$resp) > 0) set_mmn_eval_scale(out)
 
   out <- train_model(model = out, epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl)
 
@@ -278,6 +312,9 @@ mmn <- function(formula,
 #' @param device Device to be used for making predictions. Options are "cpu", "cuda", and "mps". If \code{NULL}, the function uses the same device that was used when training the model. Default is \code{NULL}.
 #' @param batchsize An integer specifying the number of samples to be processed at the same time. If \code{NULL}, the function uses the same batchsize that was used when training the model. Default is \code{NULL}.
 #' @param return_embeddings return the embeddings (output of the last hidden layer of the fusion network) instead of the predictions. Default is \code{FALSE}.
+#' @param Y Only for a model whose \code{masking} gives the response as input: a matrix of the observed
+#'   response values to condition on, columns matched by name; \code{NA} cells are predicted, given cells
+#'   are returned as \code{NA}. \code{NULL} predicts every response from the inputs alone.
 #' @param ... Additional arguments (currently not used).
 #' @return A matrix of predictions. If \code{type} is \code{"class"}, a factor of predicted class labels is returned.
 #'
@@ -288,6 +325,7 @@ predict.citommn <- function(object,
                             device = NULL,
                             batchsize = NULL,
                             return_embeddings = FALSE,
+                            Y = NULL,
                             ...) {
 
   checkmate::assert(checkmate::checkNull(newdata),
@@ -329,17 +367,26 @@ predict.citommn <- function(object,
   }
 
   if(is.null(newdata)){
-    newdata <- format_input_data(formula = object$call$formula[[3]], dataList = object$data$dataList, mmn_masked(object))
+    newdata <- format_input_data(formula = object$call$formula[[3]], dataList = object$data$dataList, object$model_properties$masking)
   } else {
-    newdata <- format_input_data(formula = object$call$formula[[3]], dataList = newdata, mmn_masked(object))
+    newdata <- format_input_data(formula = object$call$formula[[3]], dataList = newdata, object$model_properties$masking)
     # the training data is routinely dropped from a fitted MMN to keep the saved object small,
     # so the per-stream shape check is skipped when it is gone rather than failing the predict
-    old <- try(format_input_data(object$call$formula[[3]], object$data$dataList, mmn_masked(object)), silent = TRUE)
+    old <- try(format_input_data(object$call$formula[[3]], object$data$dataList, object$model_properties$masking), silent = TRUE)
     check_newdata_shape(newdata, if(inherits(old, "try-error")) NULL else old)
   }
 
   from_folder = any(vapply(newdata, lazy_input, logical(1)))
   newdata <- lapply(newdata, expand_input)
+  m <- object$model_properties$masking
+  if(!is.null(Y) && length(m$resp) == 0) stop("'Y' needs a model whose 'masking' gives the response as input.", call. = FALSE)
+  given <- NULL
+  if(length(m$resp) > 0) {
+    n <- input_rows(newdata[[1]])
+    columns <- m$responses[m$resp]
+    given <- if(is.null(Y)) matrix(NaN, n, length(columns)) else response_input(Y, columns, m$responses, n)
+    newdata <- c(newdata, list(torch::torch_tensor(given, dtype = torch::torch_float32())))
+  }
 
   nt <- if(is.null(object$training_properties$num_threads)) 4L else object$training_properties$num_threads
   dl <- do.call(get_data_loader, append(newdata, list(batch_size = batchsize, shuffle = FALSE,
@@ -360,6 +407,8 @@ predict.citommn <- function(object,
     if(!is.null(object$loss$responses)) {
       colnames(pred) <- object$loss$responses
     }
+    # a response given in Y is not predicted
+    if(!is.null(given)) pred[, m$resp][!is.na(given)] <- NA
     if(type == "class") pred <- class_prediction(object$loss, pred)
   }
 
@@ -439,16 +488,24 @@ modality_importance <- function(object, n_permute = 10L, device = NULL, batchsiz
   device <- check_device(device)
   if(is.null(batchsize)) batchsize <- object$training_properties$batchsize
 
-  inputs <- format_input_data(object$call$formula[[3]], object$data$dataList, mmn_masked(object))
-  Y <- object$loss$format_Y(eval(object$call$formula[[2]], envir = object$data$dataList))
+  inputs <- format_input_data(object$call$formula[[3]], object$data$dataList, object$model_properties$masking)
+  Y <- format_Y_na(object$loss, eval(object$call$formula[[2]], envir = object$data$dataList))
   n <- dim(Y)[1]
+  # with the response as input, the importance is that of the unconditional prediction, scored on the observed cells
+  m <- object$model_properties$masking
+  resp_in <- if(length(m$resp) > 0) list(torch::torch_full(c(n, length(m$resp)), NaN)) else NULL
+  score <- function(pred, target, ...) {
+    obs <- torch::torch_isnan(target)$logical_not()
+    l <- cell_loss(object$loss)(pred, target$nan_to_num(0), ...)
+    if(all(dim(l) == dim(target))) l[obs] else l
+  }
   labels <- modality_labels(object$call$formula[[3]])
   if(length(labels) != length(inputs)) labels <- paste0("stream_", seq_along(inputs))
 
   object$net$to(device = device)
   object$loss$to(device = device)
   run_loss <- function(ins) {
-    dl <- do.call(get_data_loader, append(c(lapply(ins, to_input_tensor), if(!is.null(weights)) list(torch::torch_tensor(weights))),
+    dl <- do.call(get_data_loader, append(c(lapply(ins, to_input_tensor), resp_in, if(!is.null(weights)) list(torch::torch_tensor(weights))),
                                           list(Y, batch_size = batchsize, shuffle = FALSE,
                                                from_folder = any(vapply(ins, lazy_input, logical(1))))))
     total <- 0
@@ -456,9 +513,9 @@ modality_importance <- function(object, n_permute = 10L, device = NULL, batchsiz
     coro::loop(for(b in dl) {
       b <- lapply(b, function(z) z$to(device = device, non_blocking = TRUE))
       if(is.null(weights)) {
-        l <- object$loss(object$net(b[-length(b)]), b[[length(b)]])$mean()
+        l <- score(object$net(b[-length(b)]), b[[length(b)]])$mean()
       } else {
-        l <- object$loss(object$net(b[-c(length(b) - 1, length(b))]), b[[length(b)]], weights = b[[length(b) - 1]])$mean()
+        l <- score(object$net(b[-c(length(b) - 1, length(b))]), b[[length(b)]], weights = b[[length(b) - 1]])$mean()
       }
       total <- total + as.numeric(l)*dim(b[[length(b)]])[1]
       count <- count + dim(b[[length(b)]])[1]
@@ -691,8 +748,10 @@ check_newdata_shape <- function(new, old) {
   invisible(TRUE)
 }
 
-format_input_data <- function(formula, dataList, masked = NULL) {
+format_input_data <- function(formula, dataList, masking = NULL) {
   k <- 0L
+  masked <- masking$masked
+  cn <- list()
   # rows with NA in a masked modality stay, as NaN, instead of being dropped by model.frame()
   na_rows <- function(X, data, formula) {
     if(!is.null(data)) {
@@ -738,6 +797,11 @@ format_input_data <- function(formula, dataList, masked = NULL) {
       }
       k <<- k + 1L
       miss <- NULL
+      # NA of a masked predictor is an unknown cell, not a missing row
+      pv <- masking$pred[[k]]
+      if(length(pv) > 0) {
+        if(!is.null(X)) X <- to_sentinel(X, pv) else data <- to_sentinel(data, pv)
+      }
       if(isTRUE(masked[k])) {
         f <- na_rows(X, data, formula)
         X <- f$X
@@ -745,6 +809,11 @@ format_input_data <- function(formula, dataList, masked = NULL) {
         miss <- f$miss
       }
       temp <- get_X_Y(formula, X, NULL, data)
+      if(length(pv) > 0) {
+        temp$X <- from_sentinel(temp$X, pv, NaN)
+        if(any(is.infinite(temp$X))) stop("A masked predictor also enters a transformed term or an interaction; mask only predictors that enter as plain terms.", call. = FALSE)
+      }
+      cn[[k]] <<- colnames(temp$X)
       if(any(miss)) temp$X[miss, ] <- NaN
       input_data <- append(input_data, list(torch::torch_tensor(temp$X, dtype = torch::torch_float32())))
       if (!is.null(temp$Z)) input_data <- append(input_data, list(torch::torch_tensor(temp$Z, dtype = torch::torch_long())))
@@ -759,7 +828,9 @@ format_input_data <- function(formula, dataList, masked = NULL) {
     return(input_data)
   }
 
-  return(inner(formula, list()))
+  out <- inner(formula, list())
+  attr(out, "colnames") <- cn
+  out
 }
 
 get_model_properties <- function(formula, dataList, caller_env = parent.frame()) {

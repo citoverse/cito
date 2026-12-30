@@ -351,7 +351,7 @@ continue_training.citommn <- function(model,
   if(!as.character(model$call$formula[[2]]) %in% names(dataList)) stop(paste0("In '", deparse1(model$call$formula), "': Couldn't find '", as.character(model$call$formula[[2]]), "' in names of dataList."))
   Y <- eval(model$call$formula[[2]], envir = dataList)
 
-  X <- format_input_data(model$call$formula[[3]], dataList, mmn_masked(model))
+  X <- format_input_data(model$call$formula[[3]], dataList, model$model_properties$masking)
   check_newdata_shape(c(X, list(Y)), NULL)
 
   from_folder = any(vapply(X, lazy_input, logical(1)))
@@ -361,7 +361,8 @@ continue_training.citommn <- function(model,
     return(x)
   })
 
-  Y <- model$loss$format_Y(Y)
+  Y_raw <- Y
+  Y <- format_Y_na(model$loss, Y)
 
   if(is.null(weights) && !new_validation_split) weights <- model$data$weights
   if(!is.null(weights)) {
@@ -386,6 +387,20 @@ continue_training.citommn <- function(model,
     }
   }
 
+  m <- model$model_properties$masking
+  resp_in <- NULL
+  if(length(m$resp) > 0) {
+    rh <- model$data$resp_hidden
+    if(new_validation_split || is.null(rh) || nrow(rh) != dim(Y)[1] || !identical(valid, model$data$validation)) {
+      vm <- mmn_response_validation_mask(Y_raw, valid, m)
+      valid <- vm$valid
+      rh <- vm$mask
+    }
+    resp_in <- mmn_response_input(Y_raw, m, rh)
+    model$data$resp_hidden <- rh
+    model$data$validation <- valid
+    set_mmn_eval_scale(model)
+  }
   masked <- mmn_masked(model)
   if(!is.null(masked)) {
     vh <- model$data$val_hidden
@@ -396,7 +411,7 @@ continue_training.citommn <- function(model,
   }
   nw <- if(is.null(model$training_properties$num_workers)) 0L else model$training_properties$num_workers
   nt <- if(is.null(model$training_properties$num_threads)) 4L else model$training_properties$num_threads
-  dls <- build_loaders(X, Y, weights = if(is.null(weights)) NULL else torch::torch_tensor(weights), valid = valid, batch_size = model$training_properties$batchsize,
+  dls <- build_loaders(c(X, resp_in), Y, weights = if(is.null(weights)) NULL else torch::torch_tensor(weights), valid = valid, batch_size = model$training_properties$batchsize,
                        shuffle = model$training_properties$shuffle, from_folder = from_folder,
                        num_workers = nw, num_threads = nt)
   train_dl <- dls$train_dl

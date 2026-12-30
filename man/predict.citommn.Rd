@@ -11,6 +11,7 @@
   device = NULL,
   batchsize = NULL,
   return_embeddings = FALSE,
+  Y = NULL,
   ...
 )
 }
@@ -31,6 +32,10 @@
 \item{batchsize}{An integer specifying the number of samples to be processed at the same time. If \code{NULL}, the function uses the same batchsize that was used when training the model. Default is \code{NULL}.}
 
 \item{return_embeddings}{return the embeddings (output of the last hidden layer of the fusion network) instead of the predictions. Default is \code{FALSE}.}
+
+\item{Y}{Only for a model whose \code{masking} gives the response as input: a matrix of the observed
+response values to condition on, columns matched by name; \code{NA} cells are predicted, given cells
+are returned as \code{NA}. \code{NULL} predicts every response from the inputs alone.}
 
 \item{...}{Additional arguments (currently not used).}
 }

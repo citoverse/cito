@@ -363,25 +363,53 @@ build_mmn <- function(model_properties) {
   self = NULL
   create_mmn <- torch::nn_module(
     classname = "MMN",
-    initialize = function(subModules, fusion, masked) {
+    initialize = function(subModules, fusion, masking) {
       self$subModules <- torch::nn_module_list(subModules)
       self$fusion <- fusion
-      self$masked <- masked
+      self$masked <- if(is.null(masking)) rep(FALSE, length(subModules)) else masking$masked
+      self$pred_cols <- if(is.null(masking$pred_cols)) vector("list", length(subModules)) else masking$pred_cols
+      self$n_resp <- length(masking$resp)
+      if(self$n_resp > 0) {
+        map <- rep(1L, masking$n_y)
+        map[masking$resp] <- 1L + seq_len(self$n_resp)
+        self$resp_map <- map
+      }
+      self$any_mask <- any(self$masked) || any(lengths(self$pred_cols) > 0) || self$n_resp > 0
     },
-    # a masked modality is unknown in a row with NaN input or, in training, hidden at the row's rate
-    # p ~ U(0,1); its output is then zeroed and an indicator tells the fusion network
-    forward = function(input, return_embeddings = FALSE) {
+    # one rate p ~ U(0,1) per row: in training a masked modality, a masked predictor cell and a response given
+    # as input are each hidden with probability p. A hidden or NaN unit enters as 0 plus an unknown indicator;
+    # a modality is unknown when a column that is not a masked predictor is NaN.
+    forward = function(input, return_embeddings = FALSE, scored = FALSE) {
       i <- 1
       fusion_input <- list()
       B <- input[[1]]$size(1)
-      p <- if(self$training && any(self$masked)) torch::torch_rand(B, device = input[[1]]$device) else NULL
+      dev <- input[[1]]$device
+      p <- if(self$training && self$any_mask) torch::torch_rand(c(B, 1L), device = dev) else NULL
+      hide <- function(v) {
+        unknown <- torch::torch_isnan(v)
+        if(!is.null(p)) unknown <- unknown$logical_or(torch::torch_rand(v$shape, device = dev) < p)
+        list(v = v$nan_to_num(0)$masked_fill(unknown, 0), unknown = unknown)
+      }
       for(j in 1:length(self$subModules)) {
         x <- input[[i]]
+        cols <- self$pred_cols[[j]]
         if(isTRUE(self$masked[j])) {
-          unknown <- if(x$is_floating_point()) torch::torch_isnan(x)$view(c(B, -1L))$any(2L) else torch::torch_zeros(B, dtype = torch::torch_bool(), device = x$device)
-          if(!is.null(p)) unknown <- unknown$logical_or(torch::torch_rand(B, device = x$device) < p)
-          if(x$is_floating_point()) x <- x$nan_to_num(0)
+          if(x$is_floating_point()) {
+            other <- setdiff(seq_len(x$size(2)), cols)
+            base <- if(length(cols) > 0 && length(other) > 0) x$index_select(2L, torch::torch_tensor(other, dtype = torch::torch_long(), device = dev)) else x
+            unknown <- torch::torch_isnan(base)$view(c(B, -1L))
+            unknown <- if(length(cols) > 0 && length(other) == 0) unknown$all(2L) else unknown$any(2L)
+          } else {
+            unknown <- torch::torch_zeros(B, dtype = torch::torch_bool(), device = dev)
+          }
+          if(!is.null(p)) unknown <- unknown$logical_or((torch::torch_rand(c(B, 1L), device = dev) < p)$view(B))
         }
+        if(length(cols) > 0) {
+          idx <- torch::torch_tensor(cols, dtype = torch::torch_long(), device = dev)
+          h <- hide(x$index_select(2L, idx))
+          x <- torch::torch_cat(list(x$index_copy(2L, idx, h$v), h$unknown$to(dtype = x$dtype)), 2L)
+        }
+        if(isTRUE(self$masked[j]) && x$is_floating_point()) x <- x$nan_to_num(0)
         if(inherits(self$subModules[[j]], "DNN") && self$subModules[[j]]$has_embeddings) {
           out <- self$subModules[[j]](x, input[[i+1]])
           i <- i + 2
@@ -397,7 +425,15 @@ build_mmn <- function(model_properties) {
         }
         fusion_input <- append(fusion_input, out)
       }
-      return(self$fusion(torch::torch_cat(fusion_input, dim = 2L), return_embeddings = return_embeddings))
+      r <- NULL
+      if(self$n_resp > 0) {
+        r <- hide(input[[i]])
+        fusion_input <- append(fusion_input, list(r$v, r$unknown$to(dtype = r$v$dtype)))
+      }
+      out <- self$fusion(torch::torch_cat(fusion_input, dim = 2L), return_embeddings = return_embeddings)
+      if(!scored || is.null(r)) return(out)
+      s <- torch::torch_cat(list(torch::torch_ones(c(B, 1L), dtype = torch::torch_bool(), device = dev), r$unknown), 2L)
+      list(pred = out, hidden = s$index_select(2L, torch::torch_tensor(self$resp_map, dtype = torch::torch_long(), device = dev)))
     }
   )
 
@@ -422,13 +458,12 @@ build_mmn <- function(model_properties) {
     }
   }
 
-  masked <- mmn_masked(model_properties$masking)
-  if(is.null(masked)) masked <- rep(FALSE, length(subModules))
-  model_properties$fusion$input <- fusion_input + sum(masked)
+  m <- model_properties$masking
+  model_properties$fusion$input <- fusion_input + sum(m$masked) + 2L * length(m$resp)
 
   fusion <- build_dnn(model_properties$fusion)
 
-  net <- create_mmn(subModules, fusion, masked)
+  net <- create_mmn(subModules, fusion, m)
 
   return(net)
 }

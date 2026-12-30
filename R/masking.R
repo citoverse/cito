@@ -183,15 +183,46 @@ MaskedDNN = torch::nn_module(
   }
 )
 
-# mmn(): a row of a masked modality is unknown when it contains NA, or when hidden in training.
-mmn_masking = function(masking, rhs) {
+# mmn(): masking names modalities (a row with NA or hidden in training switches the modality off),
+# numeric predictors of dnn() terms (hidden cell by cell), and responses given as input ('.' = all).
+mmn_masking = function(masking, rhs, dataList, responses) {
   if(is.null(masking)) return(NULL)
-  names = dedupe_names(vapply(flatten_sum(rhs), modality_name, character(1)))
+  terms = flatten_sum(rhs)
+  names = dedupe_names(vapply(terms, modality_name, character(1)))
+  preds = lapply(terms, function(t) {
+    if(!identical(t[[1]], as.name("dnn"))) return(character(0))
+    cl = match.call(dnn, t)
+    d = eval(if(!is.null(cl$X)) cl$X else cl$data, envir = dataList)
+    v = colnames(d)
+    if(!is.null(cl$formula) && !"." %in% all.vars(cl$formula)) v = intersect(all.vars(cl$formula), v)
+    v
+  })
   nm = masking_names(masking)
-  bad = setdiff(nm, names)
-  if(length(bad) > 0) stop("'masking' names no modality: ", paste(bad, collapse = ", "), ". Modalities are named by their data: ",
-                           paste(names, collapse = ", "), call. = FALSE)
-  list(masked = names %in% nm, names = names, rule = deparse1(masking))
+  resp = if("." %in% nm) responses else intersect(nm, responses)
+  clash = intersect(c(names, unlist(preds)), responses)
+  if(length(intersect(nm, clash)) > 0) stop("'masking' names that are both a response and a modality or predictor: ",
+                                            paste(intersect(nm, clash), collapse = ", "), call. = FALSE)
+  pred = lapply(preds, function(v) intersect(setdiff(nm, names), v))
+  bad = setdiff(nm, c(".", names, unlist(preds), responses))
+  if(length(bad) > 0) stop("'masking' names no modality, predictor of a dnn() term or response: ", paste(bad, collapse = ", "),
+                           ". Modalities are named by their data: ", paste(names, collapse = ", "), call. = FALSE)
+  if(length(resp) > 0 && length(responses) < 2)
+    stop("The response can be given as input only with several response columns.", call. = FALSE)
+  list(masked = names %in% nm, names = names, pred = pred, responses = responses,
+       resp = sort(match(resp, responses)), n_y = length(responses), rule = deparse1(masking))
+}
+
+# column indices of the masked predictors in the model matrix of each dnn() term, from format_input_data()
+mmn_mask_columns = function(masking, colnames) {
+  if(is.null(masking)) return(NULL)
+  masking$pred_cols = lapply(seq_along(masking$pred), function(j) {
+    v = masking$pred[[j]]
+    if(length(v) == 0) return(integer(0))
+    i = match(v, colnames[[j]])
+    if(anyNA(i)) stop("Masked predictors must enter their dnn() term as plain numeric terms: ", paste(v[is.na(i)], collapse = ", "), call. = FALSE)
+    i
+  })
+  masking
 }
 
 mmn_masked = function(object) {
@@ -220,10 +251,40 @@ mmn_apply_mask = function(X, hidden) {
   X
 }
 
+input_rows = function(x) {
+  if(inherits(x, "torch_tensor")) x$size(1) else if(inherits(x, "citoraster")) nrow(x$coords) else length(x)
+}
+
+# the response columns given as input: observed values, NaN where unknown or hidden by the validation mask
+mmn_response_input = function(Y, masking, hidden = NULL) {
+  if(is.null(masking) || length(masking$resp) == 0) return(NULL)
+  R = as.matrix(Y)[, masking$resp, drop = FALSE]
+  storage.mode(R) = "double"
+  R[is.na(R)] = NaN
+  if(!is.null(hidden)) R[hidden] = NaN
+  torch::torch_tensor(unname(R), dtype = torch::torch_float32())
+}
+
+mmn_response_validation_mask = function(Y, valid, masking) {
+  k = length(masking$resp)
+  if(k == 0) return(list(mask = NULL, valid = valid))
+  draw_validation_mask(as.matrix(Y)[, masking$resp, drop = FALSE], valid, list(always = rep(FALSE, k), random = rep(TRUE, k)))
+}
+
+set_mmn_eval_scale = function(object) {
+  v = object$data$validation
+  m = object$model_properties$masking
+  object$loss$eval_scale = if(is.null(v)) NULL else
+    c(batches = ceiling(length(v) / object$training_properties$batchsize),
+      cells = sum(object$data$resp_hidden[v, ]) + length(v) * (m$n_y - length(m$resp)))
+  invisible(object)
+}
+
 print_masking = function(m) {
   if(is.null(m)) return(invisible(NULL))
-  cat("Masking ", m$rule, ": hidden at random in training", if(!is.null(m$vars) && length(m$vars$resp) > 0)
-      paste0("; responses given as input: ", paste(m$vars$resp, collapse = ", ")), "\n", sep = "")
+  resp = if(!is.null(m$vars)) m$vars$resp else m$responses[m$resp]
+  cat("Masking ", m$rule, ": hidden at random in training", if(length(resp) > 0)
+      paste0("; responses given as input: ", paste(resp, collapse = ", ")), "\n", sep = "")
 }
 
 # PDP and ALE build their grid from the stored data; rows with an unknown masked predictor have no value there
@@ -256,6 +317,9 @@ dedupe_names = function(x) {
 # The cito loss on cells, with an NA-free target and a baseline computed on the observed cells only.
 masked_inner_loss = function(loss, Y, custom_parameters, baseloss) {
   obs = !is.na(Y)
+  never = colSums(obs) == 0
+  if(any(never)) stop("These responses are never observed, so the network could not learn them: ",
+                      paste(utils::head(if(is.null(colnames(Y))) which(never) else colnames(Y)[never], 5), collapse = ", "), call. = FALSE)
   Yf = Y
   Yf[!obs] = 0
   inner = get_loss(loss, Yf, custom_parameters, baseloss = if(is.null(baseloss)) 0 else baseloss)

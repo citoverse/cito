@@ -88,8 +88,8 @@ mmn(
 
 \item{num_threads}{(integer) Number of threads the compiled image decoder uses per batch for folder inputs, and the number of reader threads for raster inputs from \code{\link{raster_patches}}. Default is 4.}
 
-\item{masking}{\code{NULL} or a one-sided formula naming the modalities that are hidden at random
-during training, see the section on modality masking.}
+\item{masking}{\code{NULL} or a one-sided formula naming the modalities, predictors of \code{dnn()} terms
+and responses (\code{.} = all) that are hidden at random during training, see the sections on masking.}
 }
 \value{
 An S3 object of class \code{"citommn"} is returned. It is a list containing everything there is to know about the model and its training process.
@@ -150,6 +150,21 @@ Modalities are named by their data (\code{X =} or \code{data =}; a repeated name
 of a masked modality that contains any \code{NA} is unknown, in training and in \code{predict()}: a
 single missing pixel switches the whole image off for that row, so fill nodata before. The validation
 rows get one mask drawn once from the same scheme (not applied to modalities loaded lazily from files).
+}
+
+\section{Masking predictors and the response (conditional multi-species predictions):}{
+\code{masking} can also name numeric predictors of a \code{dnn()} term and response columns (\code{.}
+names all of them), and mix them with modalities, e.g.
+\code{mmn(Y ~ dnn(~ ., data = env) + cnn(X = s2, ...), masking = ~ . + bio1 + s2)}. All masked units of a
+row share its rate \eqn{p}. A masked predictor is hidden cell by cell and enters as 0 plus an unknown
+indicator; \code{NA} in it is unknown instead of dropping the row. Response columns named in
+\code{masking} are given to the fusion network as inputs, hidden at random, and the loss scores only
+the hidden cells: this is the conditional MLP++ of \code{\link{dnn}} with images and other modalities.
+\code{predict(..., Y = )} conditions on the observed species (\code{NA} = unknown) and returns the given
+cells as \code{NA}; without \code{Y} it predicts every species from the other inputs alone. \code{NA}
+responses are allowed in training and never scored. With the response as input the loss must be
+elementwise (mse, mae, gaussian, bernoulli, poisson, nbinom or a function), and \code{weights} are not
+supported. Validation rows get one fixed response mask; masked predictors are not hidden in validation.
 }
 
 \examples{

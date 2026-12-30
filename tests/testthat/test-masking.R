@@ -160,7 +160,7 @@ test_that("mmn() hides whole modalities, and NA rows of a masked modality are un
   expect_equal(predict(readRDS(f), newdata = nd2), p2)
   expect_error(continue_training(fit, epochs = 1L, verbose = FALSE), NA)
   pars$masking = ~ nope
-  expect_error(do.call(mmn, pars), "names no modality")
+  expect_error(do.call(mmn, pars), "names no modality, predictor")
 })
 
 
@@ -192,4 +192,70 @@ test_that("simulate(), logLik(), residuals(), intervals and permutation importan
   expect_true(all(is.finite(predict(fit, newdata = X, interval = "prediction")$upr)))
   imp = summary(fit, importance = "permutation")$importance
   expect_true(all(is.finite(as.matrix(imp[, -1]))))
+})
+
+mmn_species = function(n, loading, seed) {
+  set.seed(seed)
+  K = 6
+  env = data.frame(b1 = rnorm(n), b2 = rnorm(n))
+  img = array(rnorm(n * 36, sd = 0.3), c(n, 1, 6, 6))
+  s = rnorm(n)
+  img[, 1, 2:5, 2:5] = img[, 1, 2:5, 2:5] + s
+  eta = as.matrix(env) %*% matrix(rnorm(2 * K, sd = 0.8), 2, K) + outer(s, rnorm(K, sd = 0.8)) +
+    matrix(rnorm(n), n, 1) %*% matrix(rnorm(K, sd = loading), 1, K)
+  list(Y = matrix(rbinom(n * K, 1, pnorm(eta)), n, K, dimnames = list(NULL, paste0("sp", 1:K))), env = env, img = img)
+}
+
+test_that("mmn() with the response as input predicts a species better given the others, and masks single predictors", {
+  skip_if_no_torch()
+  skip_if_not_extended()
+  d = mmn_species(1500, 2, 1)
+  tr = 1:1200
+  te = 1201:1500
+  arch = create_architecture(conv(2), linear(8))
+  torch::torch_manual_seed(1)
+  fit = mmn(Y ~ dnn(~ ., data = env, hidden = 16L) + cnn(X = img, architecture = arch),
+            dataList = list(Y = d$Y[tr, ], env = d$env[tr, ], img = d$img[tr, , , , drop = FALSE]),
+            loss = "bernoulli", masking = ~ . + b1 + img, epochs = 40L, lr = 0.01, optimizer = "adam",
+            validation = 0.1, verbose = FALSE, plot = FALSE)
+  nd = list(env = d$env[te, ], img = d$img[te, , , , drop = FALSE])
+  Y = d$Y[te, ]
+  ll = function(p) -mean(Y * log(p) + (1 - Y) * log(1 - p))
+  cond = sapply(1:6, function(j) {
+    Yg = Y
+    Yg[, j] = NA
+    predict(fit, newdata = nd, Y = Yg, type = "response")[, j]
+  })
+  expect_lt(ll(cond), ll(predict(fit, newdata = nd, type = "response")) - 0.03)
+  expect_true(all(is.na(predict(fit, newdata = nd, Y = Y))))
+  nd$env$b1 = NA
+  expect_false(anyNA(predict(fit, newdata = nd)))
+})
+
+test_that("mmn() masking of predictors and responses works through the S3 surface and refuses what it cannot do", {
+  skip_if_no_torch()
+  d = mmn_species(200, 1, 2)
+  d$Y[sample(length(d$Y), 40)] = NA
+  arch = create_architecture(conv(2), linear(4))
+  pars = list(formula = Y ~ dnn(~ ., data = env) + cnn(X = img, architecture = arch),
+              dataList = list(Y = d$Y, env = d$env, img = d$img), loss = "bernoulli", masking = ~ sp1 + sp2 + b2,
+              epochs = 2L, validation = 0.2, plot = FALSE, verbose = FALSE)
+  fit = do.call(mmn, pars)
+  expect_equal(fit$model_properties$masking$resp, 1:2)
+  expect_equal(fit$model_properties$masking$pred_cols[[1]], 2L)
+  Yg = d$Y[, 1:2]
+  p = predict(fit, Y = Yg)
+  expect_equal(as.vector(is.na(p[, 1:2])), as.vector(!is.na(Yg)))
+  expect_false(anyNA(p[, 3:6]))
+  expect_error(summary(fit, n_permute = 2L), NA)
+  f = tempfile(fileext = ".rds")
+  saveRDS(fit, f)
+  expect_equal(predict(readRDS(f), Y = Yg), p)
+  expect_error(continue_training(fit, epochs = 1L, verbose = FALSE), NA)
+  complete = list(Y = replace(d$Y, is.na(d$Y), 0L), env = d$env, img = d$img)
+  expect_error(predict(do.call(mmn, modifyList(pars, list(masking = ~ img, dataList = complete))), Y = Yg), "needs a model")
+  expect_error(do.call(mmn, modifyList(pars, list(loss = "mvp"))), "elementwise")
+  d2 = d
+  d2$Y[, 3] = NA
+  expect_error(do.call(mmn, modifyList(pars, list(dataList = list(Y = d2$Y, env = d$env, img = d$img)))), "never observed")
 })

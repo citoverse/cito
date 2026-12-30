@@ -634,7 +634,7 @@ get_lr_scheduler<- function(lr_scheduler, optimizer){
 # A masked dnn() scores only the hidden cells of a response given as input, so in training and
 # validation it returns them with the prediction.
 forward_net = function(model, inputs) {
-  if(inherits(model, "citommn")) return(model$net(inputs))
+  if(inherits(model, "citommn")) return(model$net(inputs, scored = length(model$model_properties$masking$resp) > 0))
   scored = if(is.null(model$model_properties$masking)) list() else list(scored = TRUE)
   if(inherits(model, "citodnn") && isTRUE(model$net$has_embeddings)) do.call(model$net, c(list(inputs[[1]], inputs[[2]]), scored))
   else do.call(model$net, c(list(inputs[[1]]), scored))
