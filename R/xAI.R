@@ -896,7 +896,7 @@ get_importance<- function(model,
   importance = match.arg(importance)
   model = check_model(model)
   softmax = FALSE
-  loss = model$loss
+  loss = cell_loss(model$loss)
   if(inherits(loss, "cross-entropy loss")) softmax = TRUE
   n_outputs = model$model_properties$output
   if(softmax) n_outputs = 1
@@ -920,6 +920,9 @@ get_importance<- function(model,
   if(is.null(n_permute)) n_permute <- ceiling(sqrt(nrow(model$data$data))*3)
 
     true = model$data$Y
+    # NA responses (possible with masking) are not scored
+    unobserved = is.na(true)
+    true[unobserved] = 0
     if(softmax) true = torch::torch_tensor(true, dtype = torch::torch_long())$squeeze(2)
     else true = torch::torch_tensor(true, dtype = torch::torch_float32())
 
@@ -929,7 +932,8 @@ get_importance<- function(model,
       pred = torch::torch_tensor(pred)
       l = if(is.null(weights)) loss(pred = pred, true = true) else loss(pred = pred, true = true, weights = torch::torch_tensor(weights, dtype = torch::torch_float32()))
       l = as.matrix(l)
-      if(joint) mean(l) else colMeans(l)
+      if(!joint) l[unobserved] = NA
+      if(joint) mean(l) else colMeans(l, na.rm = TRUE)
     }
 
     org_err = score(stats::predict(model, model$data$data, type = "link", device = device, ...))

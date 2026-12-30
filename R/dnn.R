@@ -742,9 +742,10 @@ residuals.citodnn <- function(object, type = c("response", "pearson"), ...){
 # the training response on the scale of the fitted values: proportions for binomial and multinomial, one-hot for cross-entropy
 observed = function(object) {
   y = object$data$Y[training_rows(object), , drop = FALSE]
-  if(inherits(object$loss, "cross-entropy loss")) return(diag(length(object$loss$responses))[y, , drop = FALSE])
-  if(inherits(object$loss, "binomial loss")) return(y[, 1] / rowSums(y))
-  if(inherits(object$loss, "multinomial loss")) return(y / rowSums(y))
+  loss = cell_loss(object$loss)
+  if(inherits(loss, "cross-entropy loss")) return(diag(length(loss$responses))[y, , drop = FALSE])
+  if(inherits(loss, "binomial loss")) return(y[, 1] / rowSums(y))
+  if(inherits(loss, "multinomial loss")) return(y / rowSums(y))
   y
 }
 
@@ -763,8 +764,10 @@ logLik.citodnn = function(object, ...) {
   assert_likelihood(object$loss)
   rows = training_rows(object)
   pred = torch::torch_tensor(stats::predict(object, device = "cpu")[rows, , drop = FALSE])
-  nll = torch::with_no_grad(object$loss$forward(pred, torch::torch_tensor(object$data$Y[rows, , drop = FALSE]))$sum())
-  structure(-as.numeric(nll), df = NA_real_, nobs = length(rows), class = "logLik")
+  # NA responses (possible with masking) are unobserved and do not enter the likelihood
+  Y = object$data$Y[rows, , drop = FALSE]
+  nll = torch::with_no_grad(as.matrix(cell_loss(object$loss)$forward(pred, torch::torch_tensor(replace(Y, is.na(Y), 0)))))
+  structure(-sum(nll[!is.na(Y)]), df = NA_real_, nobs = length(rows), class = "logLik")
 }
 
 #' @export
@@ -808,7 +811,7 @@ simulate.citodnnBootstrap = function(object, nsim = 1, seed = NULL, newdata = NU
   simulations(lapply(b, function(i) response_distribution(models[[i]]$loss, mu[[i]], size)$r()))
 }
 
-trials = function(object) if(inherits(object$loss, "binomial loss")) rowSums(object$data$Y[training_rows(object), , drop = FALSE])
+trials = function(object) if(inherits(cell_loss(object$loss), "binomial loss")) rowSums(object$data$Y[training_rows(object), , drop = FALSE])
 
 simulations = function(sims) {
   if(ncol(sims[[1]]) == 1) return(do.call(cbind, sims))
@@ -1304,7 +1307,7 @@ predict.citodnnBootstrap <- function(object,
 
 # exact quantiles for a single model, pooled draws over the replicates of a bootstrap (#156)
 interval_prediction = function(models, newdata, interval, level, nsim, device = NULL, batchsize = NULL) {
-  if(interval == "prediction" && !inherits(models[[1]]$loss, c("gaussian loss", "poisson loss", "negative binomial loss")))
+  if(interval == "prediction" && !inherits(cell_loss(models[[1]]$loss), c("gaussian loss", "poisson loss", "negative binomial loss")))
     stop("Prediction intervals require a loss that corresponds to a likelihood with a continuous or count response (gaussian, poisson or nbinom).", call. = FALSE)
   p = c((1 - level) / 2, (1 + level) / 2)
   mu = lapply(models, function(m) stats::predict(m, newdata, type = "response", device = device, batchsize = batchsize))

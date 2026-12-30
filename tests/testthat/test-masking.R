@@ -176,3 +176,20 @@ test_that("a masked dnn() keeps the own lambda of embeddings and fixed effects",
   expect_equal(own[[1]]$lambda, 0.5)
   expect_true("inner.e_1.weight" %in% names(own[[1]]$params))
 })
+
+test_that("simulate(), logLik(), residuals(), intervals and permutation importance work with the response as input", {
+  skip_if_no_torch()
+  set.seed(2)
+  X = matrix(rnorm(400), 200, 2, dimnames = list(NULL, c("a", "b")))
+  Y = sapply(1:3, function(j) rpois(200, exp(0.3 * X[, 1] + 0.2 * j * X[, 2])))
+  colnames(Y) = paste0("sp", 1:3)
+  Y[sample(length(Y), 30)] = NA
+  fit = dnn(X = X, Y = Y, loss = "poisson", masking = ~ ., epochs = 3L, verbose = FALSE, plot = FALSE)
+  ll = logLik(fit)
+  expect_true(is.finite(as.numeric(ll)))
+  expect_equal(dim(simulate(fit, nsim = 2)), c(200, 3, 2))
+  expect_equal(sum(is.na(residuals(fit, type = "pearson"))), 30)
+  expect_true(all(is.finite(predict(fit, newdata = X, interval = "prediction")$upr)))
+  imp = summary(fit, importance = "permutation")$importance
+  expect_true(all(is.finite(as.matrix(imp[, -1]))))
+})

@@ -1168,6 +1168,7 @@ class_prediction = function(loss, pred) {
 # the response distribution of the likelihood losses at the response-scale mean mu, one column per response;
 # binomial on the scale of proportions, with the number of trials per row in size
 response_distribution = function(loss, mu, size = NULL) {
+  loss = cell_loss(loss)
   assert_likelihood(loss)
   mu = as.matrix(mu)
   n = length(mu)
@@ -1185,8 +1186,11 @@ response_distribution = function(loss, mu, size = NULL) {
   list(r = function() as_mu(d$r()), var = as_mu(d$var), q = function(p) as_mu(d$q(p)))
 }
 
+# a masked dnn() scores hidden cells through a wrapper; the likelihood is that of the wrapped loss
+cell_loss = function(loss) if(inherits(loss, "masked_loss")) loss$inner else loss
+
 assert_likelihood = function(loss) {
-  if(!inherits(loss, c("gaussian loss", "poisson loss", "negative binomial loss", "bernoulli loss", "binomial loss")))
+  if(!inherits(cell_loss(loss), c("gaussian loss", "poisson loss", "negative binomial loss", "bernoulli loss", "binomial loss")))
     stop("This requires a loss that corresponds to a likelihood (gaussian, poisson, nbinom, bernoulli or binomial).", call. = FALSE)
 }
 
