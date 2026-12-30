@@ -17,7 +17,10 @@
 #' @param extent Side length of the window in map units, rounded to whole pixels at the
 #'   resolution of \code{raster} (halves round up). The window is placed on the pixel grid of the
 #'   raster: its center lies at most half a pixel from \code{coords}, and pixel values are never
-#'   interpolated.
+#'   interpolated. With an odd number of pixels, the pixel that contains \code{coords} is the center pixel.
+#'   With an even number there is no center pixel: the pixel that contains \code{coords} is the upper-left
+#'   one of the four central pixels (row and column \code{size / 2}, counted from 1), so the window reaches
+#'   one pixel further to the right and down than to the left and up. See "Window placement" in Details.
 #' @param center,scale \code{NULL}, or one value per channel (or a single value for all channels).
 #'   Every channel is transformed as \code{(value - center) / scale}, after \code{transform}.
 #' @param standardize Logical. \code{TRUE} estimates \code{center} and \code{scale} as the mean and
@@ -57,6 +60,14 @@
 #' -co BLOCKYSIZE=128 -co COMPRESS=DEFLATE -co PREDICTOR=2 -co BIGTIFF=IF_SAFER x.tif x_tiled.tif}.
 #' The values are unchanged; only their arrangement in the file differs. Only the first image of the file
 #' is read (no overviews).
+#' Window placement: the column of the first pixel is \code{floor(c - size / 2 + 0.5)}, where \code{c} is the
+#' x coordinate in pixel units from the left edge (\code{(x - xmin) / resolution}) and \code{size} the window
+#' width in pixels; rows likewise from the top edge. For a 3 pixel window around the center of pixel 5
+#' (counted from 0) this gives pixels 4 to 6; for a 4 pixel window, pixels 4 to 7. Training and prediction
+#' windows follow the same rule, so a model predicts at new \code{coords} (or at the cell centers of a map)
+#' exactly as it was trained. Patches cut with other software may anchor even windows differently and are
+#' then shifted by one pixel; use an odd number of pixels to keep the window symmetric around the pixel.
+#'
 #' The number of reader threads is \code{num_threads} of \code{\link{cnn}} or \code{\link{mmn}}. On Windows, \code{\link{raster_close}} releases the file.
 #'
 #' Missing pixels are those outside the raster, \code{NaN}, and pixels equal to the NoData value of

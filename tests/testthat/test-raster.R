@@ -222,3 +222,20 @@ test_that("transform, standardize, fill and the missing-pixel channel are applie
             architecture = create_architecture(conv(2), linear(4)))
   expect_equal(fit$model_properties$input[1], 2)
 })
+
+
+testthat::test_that("windows are placed on the pixel grid as documented, for odd and even sizes", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  testthat::skip_if_not_installed("terra")
+  f = tempfile(fileext = ".tif")
+  terra::writeRaster(terra::rast(nrows = 10, ncols = 10, xmin = 0, xmax = 10, ymin = 0, ymax = 10, vals = 0:99), f)
+  # (5.5, 4.5) is the center of the pixel in row 5, column 5 (counted from 0), value 55
+  w3 = as.array(raster_patches(f, coords = cbind(5.5, 4.5), extent = 3))[1, 1, , ]
+  testthat::expect_equal(w3[2, 2], 55)
+  w4 = as.array(raster_patches(f, coords = cbind(5.5, 4.5), extent = 4))[1, 1, , ]
+  testthat::expect_equal(w4[2, 2], 55)
+  testthat::expect_equal(w4[1, 1], 44)
+  testthat::expect_equal(w4[4, 4], 77)
+  raster_close(f)
+})
