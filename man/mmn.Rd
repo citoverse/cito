@@ -31,7 +31,8 @@ mmn(
   device = c("cpu", "cuda", "mps"),
   plot = TRUE,
   verbose = TRUE,
-  num_threads = 4L
+  num_threads = 4L,
+  masking = NULL
 )
 }
 \arguments{
@@ -86,6 +87,9 @@ mmn(
 \item{verbose}{Whether to print detailed training progress. Default is TRUE.}
 
 \item{num_threads}{(integer) Number of threads the compiled image decoder uses per batch for folder inputs, and the number of reader threads for raster inputs from \code{\link{raster_patches}}. Default is 4.}
+
+\item{masking}{\code{NULL} or a one-sided formula naming the modalities that are hidden at random
+during training, see the section on modality masking.}
 }
 \value{
 An S3 object of class \code{"citommn"} is returned. It is a list containing everything there is to know about the model and its training process.
@@ -135,6 +139,17 @@ The specification works exactly as in \code{\link{dnn}} and \code{\link{cnn}} wi
 \item Arguments relating to the training (e.g. loss, lr, epochs, ...) have to be passed to mmn() instead.
 \item The names of the data variables (in this example: Y, tabular_data1, tabular_data2, image_data) must be available in \code{dataList} (named list).
 }
+}
+
+\section{Modality masking:}{
+\code{masking = ~ image_data + tabular_data2} hides the named modalities at random during training:
+per row and minibatch a rate \eqn{p \sim U(0,1)} is drawn and each masked modality is hidden with
+probability \eqn{p}. The output of a hidden modality is set to 0 and an indicator tells the fusion
+network that it is unknown, so one fitted model predicts from any subset of the masked modalities.
+Modalities are named by their data (\code{X =} or \code{data =}; a repeated name gets \code{.2}). A row
+of a masked modality that contains any \code{NA} is unknown, in training and in \code{predict()}: a
+single missing pixel switches the whole image off for that row, so fill nodata before. The validation
+rows get one mask drawn once from the same scheme (not applied to modalities loaded lazily from files).
 }
 
 \examples{
@@ -187,6 +202,17 @@ names(coef(mmn.fit)$net_parameters)
 
 ## Images can also stay on disk, see ?cnn (folder input) and ?raster_patches
 ## (windows cut from a large GeoTIFF); both work as data streams of mmn()
+
+## Modality masking: the images are hidden at random in training, so the model also
+## predicts without them (NA images = unknown)
+mmn.fit <- mmn(Y ~
+                 dnn(~., data=X_dnn, hidden = c(100,100,100), activation = "relu") +
+                 cnn(X=X_cnn, architecture = architecture),
+               dataList = data, loss = "mse", masking = ~ X_cnn,
+               epochs = 1, lr = 0.05, device=device)
+no_images <- data
+no_images$X_cnn[] <- NA
+head(predict(mmn.fit, newdata = no_images))
 }
 }
 }

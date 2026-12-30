@@ -1,3 +1,9 @@
+# cito 1.4 (development)
+
+## New features
+* input masking: dnn(masking = ~ x1 + x2) hides predictors at random during training (rate drawn per row from U(0,1)) so that NA predictors can be predicted from; response columns named in masking are given as inputs and scored only where hidden (the conditional MLP++ of masked community models), predict(..., Y = ) conditions on them. mmn(masking = ~ modality) hides whole modalities
+* butterflies dataset (55 species at 2609 sites)
+
 # cito 1.3
 
 ## Changed behaviour

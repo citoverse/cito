@@ -14,6 +14,7 @@
   return_embeddings = FALSE,
   interval = c("none", "confidence", "prediction"),
   level = 0.95,
+  Y = NULL,
   ...
 )
 
@@ -46,6 +47,10 @@
 \item{interval}{"confidence" (bootstrapped models only) gives quantiles of the predictions of the bootstrap replicates; "prediction" gives an interval for a new observation and requires a loss that corresponds to a likelihood with a continuous or count response ("gaussian", "poisson" or "nbinom"). Without bootstrap, the prediction interval consists of the quantiles of the fitted response distribution and ignores the uncertainty of the network; with bootstrap, of draws pooled over the replicates. Intervals are on the response scale, \code{type} and \code{reduce} are then ignored}
 
 \item{level}{coverage of the interval}
+
+\item{Y}{Only for a model whose \code{masking} gives the response as input: a matrix of the observed
+response values to condition on, columns matched by name; \code{NA} cells are predicted, given cells
+are returned as \code{NA}. \code{NULL} predicts every response from the predictors alone.}
 
 \item{...}{additional arguments}
 

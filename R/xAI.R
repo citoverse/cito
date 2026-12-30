@@ -60,7 +60,7 @@ PDP.citodnn <- function(model,
 
   model <- check_model(model)
 
-  data <- if(is.null(data)) model$data$data else prepare_newdata(model, data)
+  data <- if(is.null(data)) xai_data(model) else prepare_newdata(model, data)
 
   if(is.null(variable)) variable <- get_var_names(model$training_properties$formula, data[1,])
   if(!any(variable %in% get_var_names(model$training_properties$formula, data[1,]))){
@@ -509,7 +509,7 @@ ALE.citodnnBootstrap <- function(model,
     for(b in 1:length(model$models)) {
       model_indv = model$models[[b]]
       model_indv <- check_model(model_indv)
-      data <- if(is.null(data)) model$data$data else prepare_newdata(model, data)
+      data <- if(is.null(data)) xai_data(model) else prepare_newdata(model, data)
       if(is.null(variable)) variable <- get_var_names(model_indv$training_properties$formula, data[1,])
       if(!any(variable %in% get_var_names(model_indv$training_properties$formula, data[1,]))){
         warning("unknown variable")
@@ -551,7 +551,7 @@ ALE.citodnnBootstrap <- function(model,
     results_boot <- parabar::par_lapply(backend, 1:length(model$models), function(b) {
       model_indv = model$models[[b]]
       model_indv <- check_model(model_indv)
-      data <- if(is.null(data)) model$data$data else prepare_newdata(model, data)
+      data <- if(is.null(data)) xai_data(model) else prepare_newdata(model, data)
       if(is.null(variable)) variable <- get_var_names(model_indv$training_properties$formula, data[1,])
       if(!any(variable %in% get_var_names(model_indv$training_properties$formula, data[1,]))){
         warning("unknown variable")
@@ -995,7 +995,7 @@ get_importance_ale_var <- function(model,
   ce <- get_ce_for(model, data = data)
   if (isFALSE(ce$any)) stop("No continuous variables, ALE importance is not available.")
 
-  if (is.null(data)) data <- model$data$data
+  if (is.null(data)) data <- xai_data(model)
 
   ce_scale <- ce[[type]]
   if (is.null(ce_scale)) stop(sprintf("No conditional effects stored for type = '%s'.", type))
@@ -1053,7 +1053,7 @@ ACE = function(object,
   device = match.arg(device)
   object = check_model(object)
 
-  data = if(is.null(data)) object$data$data else prepare_newdata(object, data)
+  data = if(is.null(data)) xai_data(object) else prepare_newdata(object, data)
 
   # the finite differences are taken on `data` itself but evaluated through predict(), which
   # drops rows with NAs in the model frame, so those rows have to go before the indices are drawn
@@ -1321,10 +1321,12 @@ ACEanalytical = function(object,
 
   if(is.null(data)){
 
+    # rows with an unknown (NaN) masked predictor have no gradient for it and would dilute the effects
+    rows = which(stats::complete.cases(object$data$X))
     if(is.logical(subsample)) {
-      indices_row = 1:nrow(object$data$X)
+      indices_row = rows
     } else {
-      indices_row = sample.int(nrow(object$data$X), ceiling(subsample*nrow(object$data$X)))
+      indices_row = rows[sample.int(length(rows), ceiling(subsample*length(rows)))]
     }
 
     sample_names <- rownames(object$data$X)[indices_row]

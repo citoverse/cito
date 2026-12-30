@@ -185,5 +185,21 @@ coef(nn.fit)$net_parameters$e_1.weight
 ## architecture: Species feeds its two embedding dimensions, Petal.Width goes
 ## straight to the output
 if(requireNamespace("ggraph", quietly = TRUE)) plot(nn.fit, plot_type = "arch")
+
+# Input masking: predictors hidden at random in training, NA = unknown in predict()
+nn.fit <- dnn(Sepal.Length ~ ., data = datasets::iris, masking = ~ Petal.Length + Petal.Width,
+              verbose = FALSE, plot = FALSE)
+new_iris <- datasets::iris
+new_iris$Petal.Width <- NA
+head(predict(nn.fit, newdata = new_iris))
+
+# The response as masked input (a conditional multi-species model, MLP++)
+data(butterflies)
+nn.fit <- dnn(X = scale(butterflies$env), Y = butterflies$PA, loss = "bernoulli", masking = ~ .,
+              optimizer = "adam", lr = 0.001, epochs = 20L, verbose = FALSE, plot = FALSE)
+Ycond <- butterflies$PA
+Ycond[, 1:10] <- NA
+# the first ten species given the observed other 45
+head(predict(nn.fit, Y = Ycond, type = "response")[, 1:10])
 }
 }

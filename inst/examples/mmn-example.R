@@ -47,5 +47,16 @@ names(coef(mmn.fit)$net_parameters)
 
 ## Images can also stay on disk, see ?cnn (folder input) and ?raster_patches
 ## (windows cut from a large GeoTIFF); both work as data streams of mmn()
+
+## Modality masking: the images are hidden at random in training, so the model also
+## predicts without them (NA images = unknown)
+mmn.fit <- mmn(Y ~
+                 dnn(~., data=X_dnn, hidden = c(100,100,100), activation = "relu") +
+                 cnn(X=X_cnn, architecture = architecture),
+               dataList = data, loss = "mse", masking = ~ X_cnn,
+               epochs = 1, lr = 0.05, device=device)
+no_images <- data
+no_images$X_cnn[] <- NA
+head(predict(mmn.fit, newdata = no_images))
 }
 }
