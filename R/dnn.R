@@ -70,7 +70,7 @@
 #' | cross-entropy | categorical cross entropy |Multi-class, species classification| `factor` or `character` (vector, or 1-column matrix/data.frame) |
 #' | softmax | categorical cross entropy (deprecated alias for `cross-entropy`) | Multi-class, species classification | `factor` or `character` (vector, or 1-column matrix/data.frame) |
 #' | gaussian | Normal likelihood | Regression, residual error is also estimated (similar to `stats::lm()`)	| `numeric` (vector, matrix, or data.frame) |
-#' | binomial | Binomial likelihood | Classification/Logistic regression, mortality| `factor`/`character` (vector or 1-column matrix/data.frame), a 0/1 vector, or `integer` matrix/data.frame with exactly 2 columns (successes, failures) |
+#' | binomial | Binomial likelihood | Classification/Logistic regression, mortality| `factor`/`character` (vector or 1-column matrix/data.frame), a 0/1 vector, or `integer` matrix/data.frame of successes and failures: 2 columns (successes, failures) for one response, 2J columns for J responses (the successes of all J responses, then their failures in the same order, e.g. `cbind(s1, s2, s3, f1, f2, f3)`), so the number of trials `s + f` can differ between rows and responses |
 #' | bernoulli | Bernoulli likelihood | Classification, binary (0/1) outcome per observation | `integer` (0/1 only), vector, matrix, or data.frame |
 #' | poisson | Poisson likelihood |Regression, count data, e.g. species abundances| `numeric` (vector, matrix, or data.frame); not enforced as integer |
 #' | nbinom | Negative binomial likelihood | Regression, count data with dispersion parameter | `numeric` (vector, matrix, or data.frame); not enforced as integer |
@@ -771,7 +771,7 @@ print.citodnnBootstrap <- function(x,...){
 #' @param nsim number of simulations
 #' @param seed seed for the random number generator, passed to \code{set.seed()}
 #' @param newdata new data, the training data if NULL
-#' @param size number of trials per row of \code{newdata}, only for the binomial loss
+#' @param size number of trials per row of \code{newdata}, only for the binomial loss; with several responses a vector (the same for all responses of a row) or a matrix with one column per response
 #' @param ... no additional arguments implemented
 #' @return \code{residuals()} and \code{fitted()}: a vector for one response, otherwise a matrix with one column per response.
 #' \code{logLik()}: an object of class "logLik". \code{simulate()}: an n x nsim matrix for one response, otherwise an n x responses x nsim array.
@@ -791,7 +791,7 @@ observed = function(object) {
   y = object$data$Y[training_rows(object), , drop = FALSE]
   loss = cell_loss(object$loss)
   if(inherits(loss, "cross-entropy loss")) return(diag(length(loss$responses))[y, , drop = FALSE])
-  if(inherits(loss, "binomial loss")) return(y[, 1] / rowSums(y))
+  if(inherits(loss, "binomial loss")) return(y[, seq_len(loss$y_dim)] / trials_of(y, loss$y_dim))
   if(inherits(loss, "multinomial loss")) return(y / rowSums(y))
   y
 }
@@ -861,7 +861,10 @@ simulate.citodnnBootstrap = function(object, nsim = 1, seed = NULL, newdata = NU
   simulations(lapply(b, function(i) response_distribution(models[[i]]$loss, mu[[i]], size)$r()))
 }
 
-trials = function(object) if(inherits(cell_loss(object$loss), "binomial loss")) rowSums(object$data$Y[training_rows(object), , drop = FALSE])
+trials = function(object) if(inherits(cell_loss(object$loss), "binomial loss")) trials_of(object$data$Y[training_rows(object), , drop = FALSE], cell_loss(object$loss)$y_dim)
+
+# successes plus failures, a vector for one response, otherwise a matrix
+trials_of = function(y, J) drop(y[, seq_len(J), drop = FALSE] + y[, J + seq_len(J), drop = FALSE])
 
 simulations = function(sims) {
   if(ncol(sims[[1]]) == 1) return(do.call(cbind, sims))

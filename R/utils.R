@@ -311,8 +311,9 @@ assert_Y_binomial <- function(Y) {
                     checkmate::checkFactor(Y, any.missing = TRUE, all.missing = FALSE),
                     checkmate::checkMatrix(Y, mode = "character", any.missing = TRUE, all.missing = FALSE, ncols = 1),
                     checkmate::checkDataFrame(Y, types = "character", any.missing = TRUE, all.missing = FALSE, ncols = 1),
-                    checkmate::checkMatrix(Y, mode = "integerish", any.missing = TRUE, all.missing = FALSE, ncols = 2),
-                    checkmate::checkDataFrame(Y, types = "integerish", any.missing = TRUE, all.missing = FALSE, ncols = 2))
+                    checkmate::checkMatrix(Y, mode = "integerish", any.missing = TRUE, all.missing = FALSE, min.cols = 2),
+                    checkmate::checkDataFrame(Y, types = "integerish", any.missing = TRUE, all.missing = FALSE, min.cols = 2))
+  if(NCOL(Y) > 1 && NCOL(Y) %% 2 != 0) stop("A binomial response is a matrix of successes and failures: the successes of all responses, then their failures in the same order, i.e. an even number of columns, not ", NCOL(Y), ".", call. = FALSE)
 }
 
 assert_Y_bernoulli <- function(Y) {
@@ -534,8 +535,10 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
           }
 
           if(!is.null(self$control_level)) self$levels <- if(is.numeric(Y)) c("0", "1") else levels(factor(if(is.data.frame(Y)) Y[,1] else Y))
-          self$y_dim = 1
-          if(is.null(self$control_level)) self$responses <- "p(success)"
+          # several responses: the successes of all J responses, then their failures
+          self$y_dim = max(1L, NCOL(Y) %/% 2L)
+          if(self$y_dim > 1) self$responses <- if(is.null(colnames(Y))) paste0("Y", seq_len(self$y_dim)) else colnames(Y)[seq_len(self$y_dim)]
+          else if(is.null(self$control_level)) self$responses <- "p(success)"
           else self$responses <- paste0("p(NOT ", self$control_level, ")")
 
           if(loss$link == "probit")  {
@@ -549,21 +552,23 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
             self$scale = 1
           }
 
-          Y_base <- self$format_Y(Y)
-          prob <- Y_base[,1]$sum()/Y_base$sum()
-          Y_base <- prob$expand(c(dim(Y_base)[1],1))
+          Y_base <- as.matrix(self$format_Y(Y))
+          J <- self$y_dim
+          prob <- colSums(Y_base[, seq_len(J), drop = FALSE]) / (colSums(Y_base[, seq_len(J), drop = FALSE]) + colSums(Y_base[, J + seq_len(J), drop = FALSE]))
+          Y_base <- torch::torch_tensor(matrix(prob, nrow(Y_base), J, byrow = TRUE), dtype = torch::torch_float32())
           if(is.null(baseloss)) self$baseloss <- as.numeric(self$forward(self$link(Y_base), self$format_Y(Y))$mean())
           else self$baseloss = baseloss
         },
         forward = function(pred, true) {
-          n = torch::torch_sum(true, 2)
-          s = true[, 1]
-          f = true[, 2]
+          J = self$y_dim
+          s = true[, 1:J]
+          f = true[, (J + 1):(2 * J)]
+          n = s + f
           # log-likelihood on the logit scale: log(1 - sigmoid(eta)) underflows to -Inf at eta >= 17 in float32
-          eta = pred[, 1] * self$scale
+          eta = pred[, 1:J] * self$scale
           nll = - torch::torch_lgamma(n + 1) + torch::torch_lgamma(s + 1) + torch::torch_lgamma(f + 1) - s * torch::nnf_logsigmoid(eta) - f * torch::nnf_logsigmoid(-eta)
-          # nll = nll/n # normalize
-          return(nll)
+          # one response: one value per row, as before; several: one per row and response
+          if(J == 1) nll$view(-1) else nll
         },
         simulate = function(pred, size) response_distribution(self, pred, size)$r(),
         format_Y = function(Y) {
@@ -1197,7 +1202,7 @@ response_distribution = function(loss, mu, size = NULL) {
     "bernoulli loss" = list(r = function() stats::rbinom(n, 1, mu), var = mu * (1 - mu), q = function(p) stats::qbinom(p, 1, mu)),
     "binomial loss" = list(r = function() stats::rbinom(n, size, mu) / size, var = mu * (1 - mu) / size,
                            q = function(p) stats::qbinom(p, size, mu) / size))
-  if(inherits(loss, "binomial loss") && length(size) != nrow(mu)) stop("For the binomial loss, give the number of trials of every row of newdata in 'size'.", call. = FALSE)
+  if(inherits(loss, "binomial loss") && !(length(size) %in% c(nrow(mu), length(mu)))) stop("For the binomial loss, give the number of trials of every row of newdata in 'size' (a vector, or a matrix with one column per response).", call. = FALSE)
   list(r = function() as_mu(d$r()), var = as_mu(d$var), q = function(p) as_mu(d$q(p)))
 }
 

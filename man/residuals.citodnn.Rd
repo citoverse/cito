@@ -37,7 +37,7 @@
 
 \item{newdata}{new data, the training data if NULL}
 
-\item{size}{number of trials per row of \code{newdata}, only for the binomial loss}
+\item{size}{number of trials per row of \code{newdata}, only for the binomial loss; with several responses a vector (the same for all responses of a row) or a matrix with one column per response}
 }
 \value{
 \code{residuals()} and \code{fitted()}: a vector for one response, otherwise a matrix with one column per response.

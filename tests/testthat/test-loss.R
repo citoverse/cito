@@ -317,3 +317,31 @@ testthat::test_that("gaussian: the sd stays positive and is estimated, also when
     testthat::expect_true(m$loss$parameter_link() > 0 && m$loss$parameter_link() < 0.3)
   }
 })
+
+
+testthat::test_that("binomial with several responses: successes, then failures, trials per row and response", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(8)
+  torch::torch_manual_seed(8L)
+  n = 600
+  x = rnorm(n)
+  size = matrix(sample(2:12, n * 3, TRUE), n, 3)
+  p = plogis(outer(x, c(1.5, -1.5, 0.5)))
+  S = matrix(rbinom(n * 3, size, p), n, 3, dimnames = list(NULL, paste0("sp", 1:3)))
+  Fl = size - S
+  colnames(Fl) = paste0("f", 1:3)
+  d = data.frame(x = x, S, Fl)
+  m = dnn(cbind(sp1, sp2, sp3, f1, f2, f3) ~ x, data = d, loss = "binomial", optimizer = "adam", lr = 0.05, epochs = 40L, verbose = FALSE, plot = FALSE)
+  pr = predict(m, type = "response")
+  testthat::expect_equal(colnames(pr), paste0("sp", 1:3))
+  # the slopes have opposite signs, so a fit that ignored the trials per response or mixed up the columns could not do this
+  testthat::expect_true(all(diag(stats::cor(pr, p)) > 0.95))
+  ll = sum(stats::dbinom(S, size, pr, log = TRUE))
+  testthat::expect_equal(as.numeric(logLik(m)), ll, tolerance = 1e-3)
+  testthat::expect_equal(as.vector(residuals(m) + fitted(m)), as.vector(S / size), tolerance = 1e-5)
+  sim = drop(simulate(m))
+  testthat::expect_true(all(abs(sim * size - round(sim * size)) < 1e-6))
+  testthat::expect_equal(dim(drop(simulate(m, newdata = d[1:5, ], size = size[1:5, ]))), c(5L, 3L))
+  testthat::expect_error(dnn(cbind(sp1, sp2, f1) ~ x, data = d, loss = "binomial", epochs = 1L, verbose = FALSE, plot = FALSE), "even number of columns")
+})
