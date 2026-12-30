@@ -1,6 +1,7 @@
 ACEanalytical
 Amesoeder
 Angelov
+Arroita
 Bioclim
 Bischl
 CMD
@@ -22,6 +23,7 @@ GDAL's
 GPUs
 GeoTIFF
 GeoTIFFs
+Guillera
 Heumann
 JPG
 JSDM
@@ -58,6 +60,7 @@ SigmaDiag
 SigmaPar
 Srivastava
 TIFFs
+Tingley
 Transferability
 VRAM
 Warton
@@ -84,6 +87,7 @@ bioclimatic
 biotic
 bn
 boostrapped
+broadleaved
 burnin
 cbind
 ce
@@ -117,6 +121,7 @@ downsample
 elu
 embeddings
 enum
+env
 errored
 et
 eucalypts
@@ -150,12 +155,14 @@ maxPool
 maxPooling
 md
 metacommunity
+minibatch
 mlverse
 mmn
 mobilenet
 mps
 mse
 multilabel
+multilayer
 multispectral
 mvp
 na
@@ -164,6 +171,7 @@ ncol
 netCDF
 newdata
 nn
+nodata
 nsim
 num
 optim
@@ -174,6 +182,7 @@ parallelization
 parallelize
 params
 pearson
+perceptron
 plotly
 png
 poisson
@@ -210,6 +219,7 @@ submodules
 tabulardata
 tanh
 tanhshrink
+terciles
 th
 tif
 torchvision

@@ -153,7 +153,7 @@ unknown.
 
 `cnn(masking = ~ .)` gives the responses to the network next to the image features. They enter after the
 convolutional layers (or after a pretrained model from `transfer()`), and the linear layers combine the
-image features with the observed species. We simulate images whose bright centre drives the
+image features with the observed species. We simulate images whose bright center drives the
 occurrence of six species, with an extra shared latent factor that the image does not show:
 
 ```{r}
@@ -191,7 +191,7 @@ c(intercept_only = mean(logloss(intercept, PAtest)),
   unconditional = mean(logloss(uncond, PAtest)), conditional = mean(logloss(cond, PAtest)))
 ```
 
-The unconditional prediction of the masked model is learnt mainly from the rows in which all species
+The unconditional prediction of the masked model is learned mainly from the rows in which all species
 happened to be hidden, so it should be compared with a model without masking: it can be slightly worse, in
 particular with few rows. The conditional prediction adds the information in the other species that the
 image does not show (here the shared latent factor).

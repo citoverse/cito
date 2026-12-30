@@ -352,7 +352,7 @@ over the whole validation set), so it is not comparable with the loss of a model
 \code{newdata} and holds the observed values, with \code{NA} for the responses that are to be
 predicted. Responses given in \code{Ycond} are not predicted and are returned as \code{NA}.
 \code{predict(fit)} without \code{Y} treats all responses as unknown and predicts every response from
-the predictors alone (the unconditional prediction, which the network learnt from the rows in which all
+the predictors alone (the unconditional prediction, which the network learned from the rows in which all
 responses were hidden). To predict every species given all others, call \code{predict()} once per
 species with that species set to \code{NA} in \code{Y}.
 
