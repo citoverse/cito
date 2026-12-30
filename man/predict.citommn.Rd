@@ -12,6 +12,8 @@
   batchsize = NULL,
   return_embeddings = FALSE,
   Y = NULL,
+  map = FALSE,
+  step = 1L,
   ...
 )
 }
@@ -37,10 +39,21 @@
 response values to condition on, columns matched by name; \code{NA} cells are predicted, given cells
 are returned as \code{NA}. \code{NULL} predicts every response from the inputs alone.}
 
+\item{map}{Logical. \code{TRUE} predicts a map, for a model whose inputs all come from
+\code{\link{raster_patches}} (no \code{dnn()} terms): one window per cell of a regular grid over the raster
+of the first input, cut from every input at the same coordinates with that input's raster, window size
+and preprocessing. \code{newdata} is the list of these inputs (\code{NULL} uses the training inputs);
+their coordinates are not used. See "Maps" in \code{\link{predict.citocnn}}.}
+
+\item{step}{Only with \code{map = TRUE}: the grid cell is \code{step} x \code{step} pixels of the raster of
+the first input.}
+
 \item{...}{Additional arguments (currently not used).}
 }
 \value{
 A matrix of predictions. If \code{type} is \code{"class"}, a factor of predicted class labels is returned.
+With \code{map = TRUE}, a data.frame with the columns \code{x} and \code{y} (the grid cell centers)
+followed by the predictions, as in \code{\link{predict.citocnn}}.
 }
 \description{
 This function generates predictions from a Multi-Modal Neural Network (MMN) model that was created using the \code{\link{mmn}} function.

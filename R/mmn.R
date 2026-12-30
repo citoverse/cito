@@ -337,8 +337,17 @@ mmn <- function(formula,
 #' @param Y Only for a model whose \code{masking} gives the response as input: a matrix of the observed
 #'   response values to condition on, columns matched by name; \code{NA} cells are predicted, given cells
 #'   are returned as \code{NA}. \code{NULL} predicts every response from the inputs alone.
+#' @param map Logical. \code{TRUE} predicts a map, for a model whose inputs all come from
+#'   \code{\link{raster_patches}} (no \code{dnn()} terms): one window per cell of a regular grid over the raster
+#'   of the first input, cut from every input at the same coordinates with that input's raster, window size
+#'   and preprocessing. \code{newdata} is the list of these inputs (\code{NULL} uses the training inputs);
+#'   their coordinates are not used. See "Maps" in \code{\link{predict.citocnn}}.
+#' @param step Only with \code{map = TRUE}: the grid cell is \code{step} x \code{step} pixels of the raster of
+#'   the first input.
 #' @param ... Additional arguments (currently not used).
 #' @return A matrix of predictions. If \code{type} is \code{"class"}, a factor of predicted class labels is returned.
+#'   With \code{map = TRUE}, a data.frame with the columns \code{x} and \code{y} (the grid cell centers)
+#'   followed by the predictions, as in \code{\link{predict.citocnn}}.
 #'
 #' @export
 predict.citommn <- function(object,
@@ -348,12 +357,20 @@ predict.citommn <- function(object,
                             batchsize = NULL,
                             return_embeddings = FALSE,
                             Y = NULL,
+                            map = FALSE,
+                            step = 1L,
                             ...) {
 
   checkmate::assert(checkmate::checkNull(newdata),
                     checkmate::checkList(newdata))
+  checkmate::qassert(map, "B1")
 
   object <- check_model(object)
+
+  if(map) {
+    if(!is.null(Y)) stop("'Y' cannot be given with map = TRUE.", call. = FALSE)
+    if(is.null(newdata)) newdata <- object$data$dataList
+  }
 
   type <- match.arg(type)
 
@@ -377,7 +394,7 @@ predict.citommn <- function(object,
   # taken first. Without them metadata[rownames(pred), ] silently yields nothing downstream and an
   # accuracy comes back as NA rather than as an error.
   sample_names <- NULL
-  for(x in if(is.null(newdata)) object$data$dataList else newdata) {
+  for(x in if(map) list() else if(is.null(newdata)) object$data$dataList else newdata) {
     nm <- if(is.character(x) && length(x) == 1L && dir.exists(x)) basename(list.files(x))
           else if(inherits(x, "citoraster")) rownames(x$coords)
           else if(!is.null(dim(x))) dimnames(x)[[1]]
@@ -392,6 +409,12 @@ predict.citommn <- function(object,
     newdata <- format_input_data(formula = object$call$formula[[3]], dataList = object$data$dataList, object$model_properties$masking)
   } else {
     newdata <- format_input_data(formula = object$call$formula[[3]], dataList = newdata, object$model_properties$masking)
+    if(map) {
+      if(!all(vapply(newdata, inherits, logical(1), "citoraster")))
+        stop("map = TRUE needs every input of the model to come from raster_patches().", call. = FALSE)
+      grid <- raster_grid(newdata[[1]], step)
+      newdata <- lapply(newdata, function(x) raster_patches(coords = grid$coords, like = x))
+    }
     # the training data is routinely dropped from a fitted MMN to keep the saved object small,
     # so the per-stream shape check is skipped when it is gone rather than failing the predict
     old <- try(format_input_data(object$call$formula[[3]], object$data$dataList, object$model_properties$masking), silent = TRUE)
@@ -435,6 +458,7 @@ predict.citommn <- function(object,
     if(type == "class") pred <- class_prediction(object$loss, pred)
   }
 
+  if(map) pred <- map_frame(grid, pred)
   return(pred)
 }
 

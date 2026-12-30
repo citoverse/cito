@@ -104,7 +104,8 @@ The values are unchanged; only their arrangement in the file differs. Only the f
 is read (no overviews).
 Window placement: the column of the first pixel is \code{floor(c - size / 2 + 0.5)}, where \code{c} is the
 x coordinate in pixel units from the left edge (\code{(x - xmin) / resolution}) and \code{size} the window
-width in pixels; rows likewise from the top edge. For a 3 pixel window around any point in pixel 5
+width in pixels; rows likewise from the top edge (values within 1e-6 pixels of a half count as a half, so
+that floating point error in \code{c} does not move windows). For a 3 pixel window around any point in pixel 5
 (counted from 0) this gives pixels 4 to 6. For a 4 pixel window it gives pixels 4 to 7 for a point in the
 right half of pixel 5 (\code{c} from 5.5) and pixels 3 to 6 for a point in its left half. Training and prediction
 windows follow the same rule, so a model predicts at new \code{coords} (or at the cell centers of a map)
@@ -122,7 +123,7 @@ Every batch is preprocessed in this order: the raw values are read (missing pixe
 \code{fill} and the \code{na_channel} is appended. Unlike images read from a folder, values are not
 rescaled to the unit interval: rasters carry physical quantities, so normalization is left to these
 arguments. Preprocessing is part of the \code{citoraster}, so a model fitted on it predicts on the same
-scale; for new sites pass \code{like}. \code{predict()} refuses windows of another shape and warns
+scale; for new sites pass \code{like}, and for a map of the whole raster use \code{predict(map = TRUE)} (see \code{\link{predict.citocnn}}). \code{predict()} refuses windows of another shape and warns
 when the preprocessing differs from that of the training windows.
 
 The raster is opened once per session and kept open. A file replaced by another one with the same
@@ -151,6 +152,11 @@ nn.fit = cnn(X = X, Y = Y, loss = "mse", epochs = 2L, batchsize = 32L,
 # new sites, with the preprocessing of the training windows
 new_coords = cbind(x = runif(5, 600100, 600900), y = runif(5, 5300100, 5300700))
 predict(nn.fit, newdata = raster_patches(coords = new_coords, like = X))
+
+# a map of the whole raster, one prediction per block of 4 x 4 pixels: columns x, y and the response
+map = predict(nn.fit, map = TRUE, step = 4)
+head(map)
+# with terra installed, terra::rast(map, type = "xyz") makes it a raster with one layer per response
 }
 }
 }

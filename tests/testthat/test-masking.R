@@ -398,3 +398,16 @@ test_that("metrics of a response-as-input model score only hidden cells", {
   expect_equal(is.na(b$true), !hidden)
   expect_true(all(is.finite(fit$metrics$value)))
 })
+
+test_that("type = 'class' with the response as input gives the 0/1 matrix of a multi-response bernoulli model", {
+  skip_if_no_torch()
+  set.seed(1)
+  n = 40L
+  img = array(rnorm(n * 3 * 5 * 5), c(n, 3, 5, 5))
+  Y2 = matrix(rbinom(n * 2, 1, 0.5), n, 2, dimnames = list(NULL, c("a", "b")))
+  m = mmn(Y2 ~ cnn(X = img, architecture = create_architecture(conv(2), linear(5))), dataList = list(Y2 = Y2, img = img),
+          loss = "bernoulli", epochs = 1L, batchsize = 16L, plot = FALSE, verbose = FALSE, masking = ~ a + b)
+  p = predict(m, type = "class")
+  expect_true(is.matrix(p))
+  expect_true(all(p %in% c(0, 1)))
+})

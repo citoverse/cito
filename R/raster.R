@@ -63,7 +63,8 @@
 #' is read (no overviews).
 #' Window placement: the column of the first pixel is \code{floor(c - size / 2 + 0.5)}, where \code{c} is the
 #' x coordinate in pixel units from the left edge (\code{(x - xmin) / resolution}) and \code{size} the window
-#' width in pixels; rows likewise from the top edge. For a 3 pixel window around any point in pixel 5
+#' width in pixels; rows likewise from the top edge (values within 1e-6 pixels of a half count as a half, so
+#' that floating point error in \code{c} does not move windows). For a 3 pixel window around any point in pixel 5
 #' (counted from 0) this gives pixels 4 to 6. For a 4 pixel window it gives pixels 4 to 7 for a point in the
 #' right half of pixel 5 (\code{c} from 5.5) and pixels 3 to 6 for a point in its left half. Training and prediction
 #' windows follow the same rule, so a model predicts at new \code{coords} (or at the cell centers of a map)
@@ -81,7 +82,7 @@
 #' \code{fill} and the \code{na_channel} is appended. Unlike images read from a folder, values are not
 #' rescaled to the unit interval: rasters carry physical quantities, so normalization is left to these
 #' arguments. Preprocessing is part of the \code{citoraster}, so a model fitted on it predicts on the same
-#' scale; for new sites pass \code{like}. \code{predict()} refuses windows of another shape and warns
+#' scale; for new sites pass \code{like}, and for a map of the whole raster use \code{predict(map = TRUE)} (see \code{\link{predict.citocnn}}). \code{predict()} refuses windows of another shape and warns
 #' when the preprocessing differs from that of the training windows.
 #'
 #' The raster is opened once per session and kept open. A file replaced by another one with the same
@@ -154,8 +155,9 @@ raster_patches = function(raster, coords, extent, center = NULL, scale = NULL, s
 }
 
 # R's round() goes to the even neighbour on ties, so sites on pixel centres would alternate between
-# two window offsets and neighbouring sites would share a window
-round_half_up = function(v) floor(v + 0.5)
+# two window offsets and neighbouring sites would share a window; the tolerance keeps a half that the
+# coordinate arithmetic left a few ulp short (e.g. lon/lat pixel sizes) a half
+round_half_up = function(v) floor(v + 0.5 + 1e-6)
 
 # a coordinate system mismatch puts every window outside, and the model then trains on constants
 warn_outside = function(x) {
@@ -220,6 +222,27 @@ check_raster_newdata = function(new, old, input = NULL) {
     warning("newdata is preprocessed differently from the training windows (center, scale, fill, transform or na_channel). ",
             "For new sites use raster_patches(coords = ..., like = <training windows>).", call. = FALSE)
   invisible(TRUE)
+}
+
+# predict(map = TRUE): one window centered on every block of step x step pixels that lies fully in the raster,
+# row by row from the top-left, so that the centers form a regular grid with cell size step x resolution
+raster_grid = function(x, step) {
+  if(!inherits(x, "citoraster")) stop("map = TRUE needs newdata from raster_patches(), or a model fitted on it.", call. = FALSE)
+  checkmate::qassert(step, "X1[1,)")
+  gt = x$info$geotransform
+  nx = x$info$width %/% step
+  ny = x$info$height %/% step
+  if(nx == 0 || ny == 0) stop("step = ", step, " is larger than the raster (", x$info$width, " x ", x$info$height, " pixels).", call. = FALSE)
+  xy = expand.grid(x = gt[1] + (seq_len(nx) - 0.5) * step * gt[2], y = gt[4] + (seq_len(ny) - 0.5) * step * gt[6])
+  raster_patches(coords = as.matrix(xy), like = x)
+}
+
+map_frame = function(grid, pred) {
+  if(is.matrix(pred) && is.null(colnames(pred))) colnames(pred) = if(ncol(pred) == 1L) "pred" else paste0("pred", seq_len(ncol(pred)))
+  out = data.frame(grid$coords, if(is.factor(pred)) data.frame(class = pred) else as.data.frame(pred), check.names = FALSE)
+  names(out) = make.unique(names(out))
+  rownames(out) = NULL
+  out
 }
 
 #' @param x A \code{citoraster}.

@@ -1179,6 +1179,8 @@ re_init = function(param, param_r) {
 
 # binomial and bernoulli have one column per response, which.max over it gave every row the same class (#137)
 class_prediction = function(loss, pred) {
+  # the masked loss of a response with NA or given as input wraps the loss that defines the classes
+  if(inherits(loss, "masked_loss")) loss = loss$inner
   if(inherits(loss, c("mean squared error loss", "mean absolute error loss", "gaussian loss", "poisson loss", "negative binomial loss")))
     stop("type = 'class' is only available for classification losses (cross-entropy, binomial, bernoulli, multinomial, clogit, mvp).", call. = FALSE)
   if(inherits(loss, c("binomial loss", "bernoulli loss", "multivariate probit loss"))) {

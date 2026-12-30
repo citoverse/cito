@@ -12,6 +12,8 @@
   batchsize = NULL,
   return_embeddings = FALSE,
   Y = NULL,
+  map = FALSE,
+  step = 1L,
   ...
 )
 }
@@ -39,13 +41,45 @@ unknown. Columns are matched by name (or, without names, are the responses given
 order). Responses given here are not predicted (\code{NA} in the output). Without \code{Y} all
 responses are unknown and the prediction is unconditional. See the section on masking in \code{\link{cnn}}.}
 
+\item{map}{Logical. \code{TRUE} predicts a map: one window per cell of a regular grid over the whole
+raster of \code{newdata}, which must come from \code{\link{raster_patches}} (\code{NULL} uses the
+training windows). Only the raster, window size and preprocessing of \code{newdata} are used, not its
+coordinates. See "Maps" in Details.}
+
+\item{step}{Only with \code{map = TRUE}: the grid cell is \code{step} x \code{step} pixels of the raster.
+\code{1} predicts at every pixel.}
+
 \item{...}{Additional arguments (currently not used).}
 }
 \value{
 A matrix of predictions. If \code{type} is \code{"class"}, a factor of predicted class labels is returned.
+With \code{map = TRUE}, a data.frame with the columns \code{x} and \code{y} (the grid cell centers, in the
+coordinates of the raster) followed by the predictions: one column per output, named as the responses (or
+\code{pred}, \code{pred1}, \code{pred2}, ... without names), or one factor column \code{class}.
 }
 \description{
 This function generates predictions from a Convolutional Neural Network (CNN) model that was created using the \code{\link{cnn}} function.
+}
+\details{
+\strong{Maps.} With \code{map = TRUE} the raster is cut into blocks of \code{step} x \code{step} pixels,
+starting at its top-left corner, and one window is centered on every block; blocks that would extend
+beyond the right or bottom edge are dropped, so up to \code{step - 1} pixel columns and rows there are
+not covered. For \code{step = 1} the centers are the pixel centers. Windows are placed as in
+\code{\link{raster_patches}} (see "Window placement" there), with the same preprocessing as the
+training windows when \code{newdata} was built with \code{like} (or is \code{NULL}). The rows run by row of
+the grid from the top, and within a row from the left. For a georeferenced raster,
+\code{terra::rast(pred, type = "xyz", crs = terra::crs(terra::rast(file)))} gives a raster with one layer
+per numeric column and a resolution of \code{step} pixels of the input; it needs at least two grid cells
+in each direction, and a \code{class} column has to be converted to integer codes first
+(\code{as.integer(pred$class)}, labels in \code{levels(pred$class)}). For a TIFF without georeferencing,
+y counts pixels downwards (see \code{\link{raster_patches}}), so such a raster is upside down.
+Every cell is predicted, including cells whose window is partly or entirely missing (outside the raster or
+NoData), whose pixels enter as \code{fill}. These are not only the NoData cells themselves but every cell
+within half a window of the raster edge or of a NoData pixel; mask them afterwards if such predictions
+should not be used.
+The predictions are held in memory: a raster of \code{width x height} pixels gives
+\code{(width / step) x (height / step)} rows, so choose \code{step} for large rasters accordingly.
+With \code{masking}, the responses given as input are unknown everywhere (\code{Y} cannot be given).
 }
 \examples{
 \donttest{

@@ -255,3 +255,55 @@ testthat::test_that("even windows are centered on the pixel corner nearest to th
   testthat::expect_equal(w[2, 2], 55)
   raster_close(f)
 })
+
+test_that("predict(map = TRUE) covers the raster on a regular grid and equals predict() at the grid centres", {
+  skip_on_cran()
+  skip_if_no_torch()
+  skip_if_not(isTRUE(cito:::cito_decoder_available()[3]), "cito built without libtiff")
+  set.seed(3)
+  n = 40L
+  coords = cbind(runif(n, 600100, 600900), runif(n, 5300100, 5300700))
+  X = raster_patches(raster_file("raster.tif"), coords, extent = 50, standardize = TRUE)
+  Y = matrix(rnorm(n), ncol = 1, dimnames = list(NULL, "z"))
+  arch = create_architecture(conv(2), linear(5))
+  fit = cnn(X = X, Y = Y, loss = "mse", architecture = arch, epochs = 1L, batchsize = 16L, plot = FALSE, verbose = FALSE)
+  mp = predict(fit, map = TRUE, step = 3L)
+  expect_equal(names(mp), c("x", "y", "z"))
+  # 100 x 80 pixels in blocks of 3: 33 x 26 cells, the first centred on pixel (1, 1), x fastest
+  expect_equal(nrow(mp), 33L * 26L)
+  expect_equal(unlist(mp[1, 1:2]), c(x = 600015, y = 5300785))
+  expect_equal(unlist(mp[34, 1:2]), c(x = 600015, y = 5300755))
+  expect_equal(mp$z, unname(predict(fit, newdata = raster_patches(coords = as.matrix(mp[, 1:2]), like = X))[, 1]), tolerance = 1e-6)
+  expect_equal(predict(fit, newdata = X[1:2], map = TRUE, step = 3L), mp)
+  # the window of a cell is centered on its block: centre pixel (row, col) = (1, 1), (4, 1), (76, 97)
+  w = cito:::raw_windows(cito:::raster_grid(X, 3L), c(1L, 34L, nrow(mp)))
+  expect_equal(as.numeric(w[, 1, 3, 3]), 10000 + 100 * c(1, 4, 76) + c(1, 1, 97))
+  expect_equal(nrow(predict(fit, map = TRUE)), 8000L)
+  expect_error(predict(fit, newdata = array(0, c(2L, 3L, 5L, 5L)), map = TRUE), "raster_patches")
+  expect_error(predict(fit, map = TRUE, step = 200L), "larger than the raster")
+
+  X2 = raster_patches(raster_file("raster.tif"), coords, extent = 70, center = 20000, scale = 10000)
+  m = mmn(Y ~ cnn(X = X, architecture = arch) + cnn(X = X2, architecture = arch), dataList = list(Y = Y, X = X, X2 = X2),
+          loss = "mse", epochs = 1L, batchsize = 16L, plot = FALSE, verbose = FALSE)
+  mm = predict(m, map = TRUE, step = 4L)
+  expect_equal(dim(mm), c(25L * 20L, 3L))
+  g = as.matrix(mm[, 1:2])
+  expect_equal(unname(mm[, 3]), unname(predict(m, newdata = list(X = raster_patches(coords = g, like = X), X2 = raster_patches(coords = g, like = X2)))[, 1]),
+               tolerance = 1e-6)
+  env = data.frame(a = rnorm(n))
+  m2 = mmn(Y ~ cnn(X = X, architecture = arch) + dnn(~a, data = env), dataList = list(Y = Y, X = X, env = env),
+           loss = "mse", epochs = 1L, batchsize = 16L, plot = FALSE, verbose = FALSE)
+  expect_error(predict(m2, map = TRUE), "every input")
+})
+
+test_that("window offsets are stable for pixel-centre coordinates on rasters with inexact pixel sizes", {
+  # lon/lat 1/120 degree from -180/90: the coordinates of pixel centres are not exact in binary,
+  # and without the tolerance about half of the even windows were placed one pixel off
+  for(gt in list(c(-180, 1 / 120, 0, 90, 0, -1 / 120), c(600000, 0.2, 0, 5300000, 0, -0.2))) {
+    k = 0:1999
+    x = list(info = list(geotransform = gt), size = c(64L, 64L), coords = cbind(gt[1] + (k + 0.5) * gt[2], gt[4] + (k + 0.5) * gt[6]))
+    o = cito:::raster_offsets(x, seq_along(k))
+    expect_equal(o$x0, k - 31L)
+    expect_equal(o$y0, k - 31L)
+  }
+})
