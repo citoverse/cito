@@ -36,6 +36,9 @@
 #' @param ce_method analytical or finite method
 #' @param X Feature matrix or data.frame, alternative data interface
 #' @param Y Response vector, factor, matrix or data.frame, alternative data interface
+#' @param metrics \code{NULL} (default), or performance metrics computed once per epoch next to the loss: a character
+#'   vector of built-in metrics, or a named list of built-in names and functions \code{function(pred, true)}, see the section on metrics
+#' @param metrics_train if TRUE, the metrics are also computed on the training data, from the minibatch outputs of each epoch
 #' @param masking \code{NULL} or a one-sided formula naming the inputs that are hidden at random during
 #'   training, see the section on input masking.
 #'
@@ -137,6 +140,21 @@
 #'   \item Early stopping, stop training when model starts to overfit, can be specified using the `early_stopping=…` argument
 #'   \item Use regularization (dropout or elastic-net, see next section)
 #' }
+#'
+#' # Metrics
+#'
+#' `metrics` adds performance metrics to the loss, computed once per epoch on the validation set from the predictions of the validation loop (no extra forward pass), or on the training minibatches of the epoch if there is no validation set. `metrics_train = TRUE` adds them for the training data as well; these come from the minibatch outputs during the epoch, with dropout active and weights that change within the epoch, so they are approximate. Early stopping, the best epoch and hyperparameter tuning still use the loss.
+#'
+#' Built-in metrics, by loss: `"auc"` (rank-based, NA if a response has only one class in the scored set), `"logloss"` and `"tjur"` (Tjur's R2) for bernoulli, binomial and mvp; `"accuracy"` for cross-entropy, multinomial and clogit (most probable class) and for bernoulli and binomial (threshold 0.5); `"rmse"` and `"r2"` for mse, mae and gaussian; `"rmse"` and `"spearman"` for poisson and nbinom. A built-in that does not fit the loss is an error. A custom metric is a named function `function(pred, true)`: `pred` are the predictions on the response scale (n x outputs matrix), `true` the response as the loss formats it (e.g. class indices for cross-entropy, successes and failures for binomial), NA where the response is not observed. It returns one value, or one per response. Metrics are unweighted. With the response as input (`masking`), the metrics are computed on all observed cells of the prediction, not only on the hidden ones.
+#'
+#' The values are stored in `fit$metrics`, a data.frame with the columns epoch, set ("train" or "valid"), metric, response and value; with several responses there is one row per response and one with response "mean" (mean over responses), which is printed and plotted as a second panel of the training plot. \code{\link{continue_training}} appends to it.
+#'
+#' ```
+#' fit = dnn(Species ~ ., data = iris, loss = "cross-entropy", validation = 0.2, metrics = "accuracy")
+#' fit = dnn(cbind(Y1, Y2) ~ ., data = df, loss = "bernoulli", validation = 0.2,
+#'           metrics = list("auc", prevalence = function(pred, true) colMeans(pred)))
+#' fit$metrics
+#' ```
 #'
 #' # Regularization
 #'
@@ -299,6 +317,7 @@
 #' \item{model_properties}{A list of properties, that define the architecture of the model.}
 #' \item{training_properties}{A list of all training hyperparameters used the last time the model was trained.}
 #' \item{losses}{A data.frame containing training and validation losses of each epoch.}
+#' \item{metrics}{A data.frame of the performance metrics per epoch, see \code{metrics}; NULL if none were requested.}
 #' \item{best_epoch_net_state_dict}{Serialized state dict of net from the best training epoch.}
 #' \item{best_epoch_loss_state_dict}{Serialized state dict of loss from the best training epoch.}
 #' \item{last_epoch_net_state_dict}{Serialized state dict of net from the last training epoch.}
@@ -345,7 +364,9 @@ dnn <- function(formula = NULL,
                 ce_method = c("analytical", "finite"),
                 X = NULL,
                 Y = NULL,
-                masking = NULL) {
+                masking = NULL,
+                metrics = NULL,
+                metrics_train = FALSE) {
 
   tuner = check_hyperparameters(hidden = hidden ,
                                 bias = bias,
@@ -370,6 +391,7 @@ dnn <- function(formula = NULL,
   checkmate::qassert(device, "S+[3,)")
   checkmate::qassert(plot, "B1")
   checkmate::qassert(verbose, "B1")
+  checkmate::qassert(metrics_train, "B1")
 
 
   device <- match.arg(device)
@@ -405,6 +427,7 @@ dnn <- function(formula = NULL,
 
   checkmate::assert(checkmate::checkNull(masking), checkmate::checkFormula(masking))
   if(is.character(loss)) loss <- match.arg(loss)
+  metrics = check_metrics(metrics, loss)
   responses = response_names(formula, Y)
   mask_vars = if(is.null(masking)) NULL else masked_vars(masking, responses)
   # several responses and an elementwise loss: NA cells are not scored, the row stays (rows with NA predictors are removed)
@@ -566,6 +589,8 @@ dnn <- function(formula = NULL,
                                 formula = formula, #redundant: in out$call, also all variables in training_properties should be changeable in continue_training
                                 embeddings = embeddings, #redundant: in model_properties, also all variables in training_properties should be changeable in continue_training
                                 hooks = hooks,
+                                metrics = metrics,
+                                metrics_train = metrics_train,
                                 has_weights = ifelse(is.null(weights), FALSE, TRUE))
 
     out <- list()
@@ -665,7 +690,8 @@ dnn <- function(formula = NULL,
           bias = bias, validation = validation, lambda = lambda, alpha = alpha, lr = lr, dropout = dropout, hooks = hooks,
           optimizer = optimizer, batchsize = batchsize, shuffle = shuffle, epochs = epochs, plot = FALSE, verbose = FALSE,
           bootstrap = NULL, device = device_old, custom_parameters = custom_parameters, lr_scheduler = lr_scheduler, early_stopping = early_stopping, baseloss = baseloss, burnin = burnin,
-          bootstrap_parallel = FALSE, masking = masking_formula, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE]
+          bootstrap_parallel = FALSE, masking = masking_formula, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE],
+          metrics = metrics, metrics_train = metrics_train
         )))
         m$data$ordered_lvls = tmp_data$ordered_lvls
         pb$tick()
@@ -699,7 +725,8 @@ dnn <- function(formula = NULL,
           bias = bias, validation = validation,lambda = lambda, alpha = alpha,lr = lr, dropout = dropout, hooks = hooks,
           optimizer = optimizer,batchsize = batchsize,shuffle = shuffle, epochs = epochs, plot = FALSE, verbose = FALSE,
           bootstrap = NULL, device = device_old, custom_parameters = custom_parameters, lr_scheduler = lr_scheduler, early_stopping = early_stopping, baseloss = baseloss, burnin = burnin,
-          bootstrap_parallel = FALSE, masking = masking_formula, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE]
+          bootstrap_parallel = FALSE, masking = masking_formula, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE],
+          metrics = metrics, metrics_train = metrics_train
         )))
         m$data$ordered_lvls = tmp_data$ordered_lvls
         slim_replicate(m, indices, source)
@@ -736,6 +763,7 @@ print.citodnn <- function(x,...){
   print(x$call)
   print_masking(x$model_properties$masking)
   print(x$net)
+  print_metrics(x$metrics)
   return(invisible(x))
 }
 

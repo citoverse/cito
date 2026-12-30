@@ -27,6 +27,9 @@
 #' @param device Device to be used for training. Options are "cpu", "cuda", and "mps". Default is "cpu".
 #' @param plot Whether to plot the training progress. Default is TRUE.
 #' @param verbose Whether to print detailed training progress. Default is TRUE.
+#' @param metrics \code{NULL} (default), or performance metrics computed once per epoch next to the loss: a character
+#'   vector of built-in metrics, or a named list of built-in names and functions \code{function(pred, true)}, see the section on metrics in \code{\link{dnn}}
+#' @param metrics_train if TRUE, the metrics are also computed on the training data, from the minibatch outputs of each epoch
 #' @param masking \code{NULL} or a one-sided formula naming response columns (\code{.} = all of them) that are
 #'   given to the network as inputs, hidden at random during training, see the section on masking.
 #'
@@ -39,6 +42,7 @@
 #' \item{model_properties}{A list of properties, that define the architecture of the model.}
 #' \item{training_properties}{A list of all training hyperparameters used the last time the model was trained.}
 #' \item{losses}{A data.frame containing training and validation losses of each epoch.}
+#' \item{metrics}{A data.frame of the performance metrics per epoch, see \code{metrics}; NULL if none were requested.}
 #' \item{best_epoch_net_state_dict}{Serialized state dict of net from the best training epoch.}
 #' \item{best_epoch_loss_state_dict}{Serialized state dict of loss from the best training epoch.}
 #' \item{last_epoch_net_state_dict}{Serialized state dict of net from the last training epoch.}
@@ -138,7 +142,9 @@ cnn <- function(X,
                 device = c("cpu", "cuda", "mps"),
                 plot = TRUE,
                 verbose = TRUE,
-                masking = NULL) {
+                masking = NULL,
+                metrics = NULL,
+                metrics_train = FALSE) {
 
   if(is.null(custom)) {
     if(!inherits(architecture, "citoarchitecture")) stop("architecture is not an object of class 'citoarchitecture'. See ?create_architecture for more info.")
@@ -166,6 +172,7 @@ cnn <- function(X,
   checkmate::qassert(num_workers, "X1[0,)")
   checkmate::qassert(num_threads, "X1[1,)")
   checkmate::qassert(verbose, "B1")
+  checkmate::qassert(metrics_train, "B1")
   checkmate::assert(checkmate::checkNull(masking), checkmate::checkFormula(masking))
 
   # Only return the model properties if no Y specified (Used in mmn())
@@ -211,6 +218,7 @@ cnn <- function(X,
   device <- check_device(device)
 
   if(is.character(loss)) loss <- match.arg(loss)
+  metrics = check_metrics(metrics, loss)
   masking <- cnn_masking(masking, Y)
   if(!is.null(masking)) {
     if(!is.null(custom)) stop("'masking' is not available with a custom network.", call. = FALSE)
@@ -302,6 +310,8 @@ cnn <- function(X,
                               device = device_old,
                               plot = plot,
                               verbose = verbose,
+                              metrics = metrics,
+                              metrics_train = metrics_train,
                               has_weights = ifelse(is.null(weights), FALSE, TRUE))
 
   out <- list()
@@ -455,6 +465,7 @@ print.citocnn <- function(x, ...){
   if(!is.null(x$model_properties$custom)) print(x$net)
   else print(x$model_properties$architecture, x$model_properties$input, x$model_properties$output)
   print_masking(x$model_properties$masking)
+  print_metrics(x$metrics)
   return(invisible(x))
 }
 

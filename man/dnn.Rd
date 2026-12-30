@@ -40,7 +40,9 @@ dnn(
   ce_method = c("analytical", "finite"),
   X = NULL,
   Y = NULL,
-  masking = NULL
+  masking = NULL,
+  metrics = NULL,
+  metrics_train = FALSE
 )
 }
 \arguments{
@@ -114,6 +116,11 @@ dnn(
 
 \item{masking}{\code{NULL} or a one-sided formula naming the inputs that are hidden at random during
 training, see the section on input masking.}
+
+\item{metrics}{\code{NULL} (default), or performance metrics computed once per epoch next to the loss: a character
+vector of built-in metrics, or a named list of built-in names and functions \code{function(pred, true)}, see the section on metrics}
+
+\item{metrics_train}{if TRUE, the metrics are also computed on the training data, from the minibatch outputs of each epoch}
 }
 \value{
 An S3 object of class \code{"citodnn"} is returned. It is a list containing everything there is to know about the model and its training process.
@@ -125,6 +132,7 @@ The list consists of the following attributes:
 \item{model_properties}{A list of properties, that define the architecture of the model.}
 \item{training_properties}{A list of all training hyperparameters used the last time the model was trained.}
 \item{losses}{A data.frame containing training and validation losses of each epoch.}
+\item{metrics}{A data.frame of the performance metrics per epoch, see \code{metrics}; NULL if none were requested.}
 \item{best_epoch_net_state_dict}{Serialized state dict of net from the best training epoch.}
 \item{best_epoch_loss_state_dict}{Serialized state dict of loss from the best training epoch.}
 \item{last_epoch_net_state_dict}{Serialized state dict of net from the last training epoch.}
@@ -231,6 +239,20 @@ Overfitting means that the model fits the training data well, but generalizes po
 \item Early stopping, stop training when model starts to overfit, can be specified using the \verb{early_stopping=…} argument
 \item Use regularization (dropout or elastic-net, see next section)
 }
+}
+
+\section{Metrics}{
+\code{metrics} adds performance metrics to the loss, computed once per epoch on the validation set from the predictions of the validation loop (no extra forward pass), or on the training minibatches of the epoch if there is no validation set. \code{metrics_train = TRUE} adds them for the training data as well; these come from the minibatch outputs during the epoch, with dropout active and weights that change within the epoch, so they are approximate. Early stopping, the best epoch and hyperparameter tuning still use the loss.
+
+Built-in metrics, by loss: \code{"auc"} (rank-based, NA if a response has only one class in the scored set), \code{"logloss"} and \code{"tjur"} (Tjur's R2) for bernoulli, binomial and mvp; \code{"accuracy"} for cross-entropy, multinomial and clogit (most probable class) and for bernoulli and binomial (threshold 0.5); \code{"rmse"} and \code{"r2"} for mse, mae and gaussian; \code{"rmse"} and \code{"spearman"} for poisson and nbinom. A built-in that does not fit the loss is an error. A custom metric is a named function \verb{function(pred, true)}: \code{pred} are the predictions on the response scale (n x outputs matrix), \code{true} the response as the loss formats it (e.g. class indices for cross-entropy, successes and failures for binomial), NA where the response is not observed. It returns one value, or one per response. Metrics are unweighted. With the response as input (\code{masking}), the metrics are computed on all observed cells of the prediction, not only on the hidden ones.
+
+The values are stored in \code{fit$metrics}, a data.frame with the columns epoch, set ("train" or "valid"), metric, response and value; with several responses there is one row per response and one with response "mean" (mean over responses), which is printed and plotted as a second panel of the training plot. \code{\link{continue_training}} appends to it.
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{fit = dnn(Species ~ ., data = iris, loss = "cross-entropy", validation = 0.2, metrics = "accuracy")
+fit = dnn(cbind(Y1, Y2) ~ ., data = df, loss = "bernoulli", validation = 0.2,
+          metrics = list("auc", prevalence = function(pred, true) colMeans(pred)))
+fit$metrics
+}\if{html}{\out{</div>}}
 }
 
 \section{Regularization}{

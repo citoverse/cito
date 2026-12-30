@@ -29,6 +29,9 @@
 #' @param plot Whether to plot the training progress. Default is TRUE.
 #' @param verbose Whether to print detailed training progress. Default is TRUE.
 #' @param num_threads (integer) Number of threads the compiled image decoder uses per batch for folder inputs, and the number of reader threads for raster inputs from \code{\link{raster_patches}}. Default is 4.
+#' @param metrics \code{NULL} (default), or performance metrics computed once per epoch next to the loss: a character
+#'   vector of built-in metrics, or a named list of built-in names and functions \code{function(pred, true)}, see the section on metrics in \code{\link{dnn}}
+#' @param metrics_train if TRUE, the metrics are also computed on the training data, from the minibatch outputs of each epoch
 #' @param masking \code{NULL} or a one-sided formula naming the modalities, predictors of \code{dnn()} terms
 #'   and responses (\code{.} = all) that are hidden at random during training, see the sections on masking.
 #'
@@ -41,6 +44,7 @@
 #' \item{model_properties}{A list of properties, that define the architecture of the model.}
 #' \item{training_properties}{A list of all training hyperparameters used the last time the model was trained.}
 #' \item{losses}{A data.frame containing training and validation losses of each epoch.}
+#' \item{metrics}{A data.frame of the performance metrics per epoch, see \code{metrics}; NULL if none were requested.}
 #' \item{best_epoch_net_state_dict}{Serialized state dict of net from the best training epoch.}
 #' \item{best_epoch_loss_state_dict}{Serialized state dict of loss from the best training epoch.}
 #' \item{last_epoch_net_state_dict}{Serialized state dict of net from the last training epoch.}
@@ -143,7 +147,9 @@ mmn <- function(formula,
                 plot = TRUE,
                 verbose = TRUE,
                 num_threads = 4L,
-                masking = NULL) {
+                masking = NULL,
+                metrics = NULL,
+                metrics_train = FALSE) {
 
   # symbols in the formula that are not in dataList (e.g. the architecture object) are
   # resolved where the formula was written, parent.frame() would be wrong whenever mmn()
@@ -166,6 +172,7 @@ mmn <- function(formula,
   checkmate::qassert(device, "S+[3,)")
   checkmate::qassert(plot, "B1")
   checkmate::qassert(verbose, "B1")
+  checkmate::qassert(metrics_train, "B1")
   checkmate::qassert(num_threads, "X1[1,)")
 
   device <- match.arg(device)
@@ -197,6 +204,7 @@ mmn <- function(formula,
   Y <- eval(formula[[2]], envir = dataList)
 
   if(is.character(loss)) loss <- match.arg(loss)
+  metrics = check_metrics(metrics, loss)
   if(!is.null(weights))
     weights <- matrix(weights, nrow = if(is.null(nrow(Y))) length(Y) else nrow(Y))
   checkmate::assert(checkmate::checkNull(masking), checkmate::checkFormula(masking))
@@ -282,6 +290,8 @@ mmn <- function(formula,
                               plot = plot,
                               verbose = verbose,
                               num_threads = num_threads,
+                              metrics = metrics,
+                              metrics_train = metrics_train,
                               has_weights = !is.null(weights))
 
   out <- list()
@@ -436,6 +446,7 @@ print.citommn <- function(x, ...){
   print(x$call)
   print_masking(x$model_properties$masking)
   print(x$net)
+  print_metrics(x$metrics)
   return(invisible(x))
 }
 

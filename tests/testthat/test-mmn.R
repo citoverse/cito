@@ -166,7 +166,7 @@ testthat::test_that("mmn() accepts weights and predict() checks the shape of new
   testthat::expect_equal(nrow(predict(m, newdata = ok)), 5L)
   # the weights are stored, so summary() and continue_training() pass them to the loss
   testthat::expect_error(summary(m, n_permute = 2L), NA)
-  m2 <- continue_training(m, epochs = 1L, verbose = FALSE)
+  m2 <- continue_training(m, epochs = 1L)
   testthat::expect_true(m2$training_properties$has_weights)
   testthat::expect_equal(nrow(m2$data$weights), n)
 })
@@ -237,4 +237,19 @@ testthat::test_that("data augmentation transforms all images of a sample alike, 
   testthat::expect_true(attr(m$training_properties$data_augmentation, "sync"))
   testthat::expect_error(mmn(y ~ cnn(X = img, architecture = arch), dataList = list(y = rnorm(n), img = img), loss = "mse", epochs = 1L,
                              data_augmentation = list("flip"), sync_augmentation = FALSE, verbose = FALSE, plot = FALSE), NA)
+})
+
+testthat::test_that("MMN metrics", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(8)
+  X = array(rnorm(40 * 1 * 8 * 8), c(40, 1, 8, 8))
+  tab = data.frame(x1 = rnorm(40))
+  Y = cbind(rbinom(40, 1, 0.5), rbinom(40, 1, 0.5))
+  m = mmn(Y ~ cnn(X = X, architecture = create_architecture(conv(4), linear(10))) + dnn(~ x1, data = tab),
+          dataList = list(X = X, Y = Y, tab = tab), loss = "bernoulli", epochs = 2L, validation = 0.25,
+          verbose = FALSE, plot = FALSE, metrics = "auc")
+  testthat::expect_equal(unique(m$metrics$set), "valid")
+  m = continue_training(m, epochs = 1L)
+  testthat::expect_equal(max(m$metrics$epoch), 3)
 })

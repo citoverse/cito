@@ -264,11 +264,24 @@ testthat::test_that("continue_training() keeps the data augmentation", {
   }
   m = cnn(img, rnorm(n), arch, loss = "mse", epochs = 1L, data_augmentation = list(count), verbose = FALSE, plot = FALSE)
   calls$n = 0
-  m = continue_training(m, epochs = 1L, verbose = FALSE)
+  m = continue_training(m, epochs = 1L)
   testthat::expect_gt(calls$n, 0)
   m = mmn(y ~ cnn(X = img, architecture = arch), dataList = list(y = rnorm(n), img = img), loss = "mse", epochs = 1L,
           data_augmentation = list(count), verbose = FALSE, plot = FALSE)
   calls$n = 0
-  m = continue_training(m, epochs = 1L, verbose = FALSE)
+  m = continue_training(m, epochs = 1L)
   testthat::expect_gt(calls$n, 0)
+})
+
+testthat::test_that("CNN metrics", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(7)
+  X = array(rnorm(40 * 1 * 8 * 8), c(40, 1, 8, 8))
+  Y = cbind(rbinom(40, 1, 0.5), rbinom(40, 1, 0.5))
+  m = cnn(X, Y, create_architecture(conv(4), linear(10)), loss = "bernoulli", epochs = 2L, validation = 0.25,
+          verbose = FALSE, plot = FALSE, metrics = c("auc", "tjur"), metrics_train = TRUE)
+  testthat::expect_equal(nrow(m$metrics), 2 * 2 * 2 * 3)
+  m = continue_training(m, epochs = 1L)
+  testthat::expect_equal(max(m$metrics$epoch), 3)
 })

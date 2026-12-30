@@ -14,6 +14,7 @@
 * butterflies dataset (55 species at 2609 sites)
 * `loss = "binomial"` for several responses: the response holds the successes of all J responses, then their failures (`cbind(s1, s2, s3, f1, f2, f3)`), so the number of trials can differ between rows and responses, e.g. detections out of visits per species. `simulate(size = )` takes a matrix with one column per response.
 * `dnn(masking = )` with `bootstrap` and hyperparameter tuning: every replicate draws its own masks and `predict(Y = )` on a bootstrapped model aggregates the conditional predictions; a tuning fold is scored on the cells hidden by one random mask per row. `summary()` warns when the responses are also inputs.
+* `dnn()`, `cnn()` and `mmn()` get `metrics = `: performance metrics per epoch next to the loss, built-in (`"auc"`, `"logloss"`, `"tjur"`, `"accuracy"`, `"rmse"`, `"r2"`, `"spearman"`, by loss) or custom `function(pred, true)`, computed on the validation set from the predictions of the validation loop, shown in the epoch line, print() and a second panel of the training plot, and stored per response in `fit$metrics`; `metrics_train = TRUE` adds approximate training metrics. Early stopping stays on the loss (#171)
 
 ## Bug fixes
 * `continue_training()` of a `cnn()` or `mmn()` dropped the data augmentation of the original fit.
