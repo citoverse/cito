@@ -767,7 +767,8 @@ logLik.citodnn = function(object, ...) {
   # NA responses (possible with masking) are unobserved and do not enter the likelihood
   Y = object$data$Y[rows, , drop = FALSE]
   nll = torch::with_no_grad(as.matrix(cell_loss(object$loss)$forward(pred, torch::torch_tensor(replace(Y, is.na(Y), 0)))))
-  structure(-sum(nll[!is.na(Y)]), df = NA_real_, nobs = length(rows), class = "logLik")
+  nll = if(identical(dim(nll), dim(Y))) nll[!is.na(Y)] else nll[stats::complete.cases(Y), ]
+  structure(-sum(nll), df = NA_real_, nobs = length(rows), class = "logLik")
 }
 
 #' @export
