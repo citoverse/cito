@@ -1667,3 +1667,24 @@ split_fe = function(formula) {
   return(list(formula = formula, expr = args[unnamed][[1]], vars = all.vars(args[unnamed][[1]]),
               args = do.call(fe, lapply(args[!unnamed], eval, envir = environment(formula)))))
 }
+
+# rows held out for validation once, before resampling, so that no replicate validates on rows it trained on
+bootstrap_validation = function(validation, blocks, n) {
+  if(length(validation) > 1) {
+    if(any(validation > n)) stop("Validation indices mustn't exceed the number of samples.", call. = FALSE)
+    return(sort(unique(validation)))
+  }
+  if(validation == 0) return(integer(0))
+  if(is.null(blocks)) return(sort(sample(n, round(validation * n))))
+  lvls = unique(blocks)
+  sort(which(blocks %in% sample(lvls, max(1, round(validation * length(lvls))))))
+}
+
+bootstrap_rows = function(blocks, n, held) {
+  pool = setdiff(seq_len(n), held)
+  if(is.null(blocks)) return(pool[sample.int(length(pool), replace = TRUE)])
+  lvls = unique(blocks[pool])
+  unlist(lapply(sample(lvls, length(lvls), replace = TRUE), function(lvl) which(blocks == lvl)))
+}
+
+replicate_validation = function(indices, held) if(length(held)) length(indices) - length(held) + seq_along(held) else 0

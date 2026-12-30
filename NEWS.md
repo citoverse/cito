@@ -18,6 +18,7 @@
 * `dnn()`, `cnn()` and `mmn()` get `metrics = `: performance metrics per epoch next to the loss, built-in (`"auc"`, `"logloss"`, `"tjur"`, `"accuracy"`, `"rmse"`, `"r2"`, `"spearman"`, by loss) or custom `function(pred, true)`, computed on the validation set from the predictions of the validation loop, shown in the epoch line, print() and a second panel of the training plot, and stored per response in `fit$metrics`; `metrics_train = TRUE` adds approximate training metrics. Early stopping stays on the loss (#171)
 
 ## Bug fixes
+* `dnn(bootstrap = , validation = )`: each replicate drew its validation rows from its own resampled data, so a row drawn twice could be in the validation and the training part at once (38-63 % of the validation rows in one example) and early stopping was measured partly on training data. The validation rows (or blocks, with `bootstrap_blocking_variable`) are now held out once before resampling; every replicate is bootstrapped from the rest and validated on the same rows (#170).
 * `continue_training()` of a `cnn()` or `mmn()` dropped the data augmentation of the original fit.
 * `residuals()` and `fitted()` of an `mmn()` model returned NULL; they now work as for `dnn()`, on the training rows.
 

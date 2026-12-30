@@ -83,3 +83,27 @@ testthat::test_that("out-of-bag permutation importance", {
   testthat::expect_s3_class(imp, "data.frame")
   testthat::expect_equal(nrow(imp), 2L)
 })
+
+testthat::test_that("bootstrap replicates validate on rows held out before resampling (#170)", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+
+  val_rows = function(m) m$data$indices[m$data$validation]
+  train_rows = function(m) m$data$indices[-m$data$validation]
+  m = dnn(Y ~ X1, data = df, validation = 0.2, bootstrap = 3L, epochs = 2L, verbose = FALSE, plot = FALSE)
+  for(r in m$models) {
+    testthat::expect_length(intersect(val_rows(r), train_rows(r)), 0)
+    testthat::expect_equal(val_rows(r), val_rows(m$models[[1]]))
+  }
+  testthat::expect_length(val_rows(m$models[[1]]), 12)
+
+  b = rep(1:12, each = 5)
+  m = dnn(Y ~ X1, data = df, validation = 0.25, bootstrap = 2L, bootstrap_blocking_variable = b, epochs = 2L, verbose = FALSE, plot = FALSE)
+  for(r in m$models) {
+    testthat::expect_length(intersect(b[val_rows(r)], b[train_rows(r)]), 0)
+    testthat::expect_length(unique(b[val_rows(r)]), 3)
+  }
+
+  m = dnn(Y ~ X1, data = df, validation = 1:10, bootstrap = 2L, epochs = 2L, verbose = FALSE, plot = FALSE)
+  for(r in m$models) testthat::expect_equal(val_rows(r), 1:10)
+})

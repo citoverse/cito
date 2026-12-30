@@ -75,7 +75,8 @@ dnn(
 
 \item{lambda}{strength of the elastic-net penalty on the weights of the network (not the biases, embeddings or fixed effects), see alpha}
 
-\item{validation}{percentage of data set that should be taken as validation set (chosen randomly). Alternatively, a vector containing the indices of the validation samples can be provided.}
+\item{validation}{percentage of data set that should be taken as validation set (chosen randomly). Alternatively, a vector containing the indices of the validation samples can be provided.
+With \code{bootstrap}, the validation rows are held out once, before resampling, and every replicate is bootstrapped from the remaining rows and validated on the same held-out rows; with \code{bootstrap_blocking_variable}, a fraction is a fraction of the blocks and whole blocks are held out.}
 
 \item{batchsize}{number of samples that are used to calculate one learning rate step, default is 10\% of the training data}
 

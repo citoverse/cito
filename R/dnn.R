@@ -17,6 +17,7 @@
 #' @param alpha mix of the elastic-net penalty between L1 (\code{alpha = 0}) and squared L2 (\code{alpha = 1}): \eqn{\lambda((1 - \alpha)\|W\|_1 + \alpha\|W\|_2^2)} for each weight matrix W. Must be between 0 and 1. See the Regularization section
 #' @param lambda strength of the elastic-net penalty on the weights of the network (not the biases, embeddings or fixed effects), see alpha
 #' @param validation percentage of data set that should be taken as validation set (chosen randomly). Alternatively, a vector containing the indices of the validation samples can be provided.
+#'   With \code{bootstrap}, the validation rows are held out once, before resampling, and every replicate is bootstrapped from the remaining rows and validated on the same held-out rows; with \code{bootstrap_blocking_variable}, a fraction is a fraction of the blocks and whole blocks are held out.
 #' @param batchsize number of samples that are used to calculate one learning rate step, default is 10% of the training data
 #' @param shuffle if TRUE, data in each batch gets reshuffled every epoch
 #' @param epochs epochs the training goes on for
@@ -670,17 +671,13 @@ dnn <- function(formula = NULL,
     Y_transformed <- as.matrix(Y_torch)
 
     source = data_source(list(X = X, Y = Y_transformed, data = data, Z = Z, weights = weights))
+    held = bootstrap_validation(validation, bootstrap_blocking_variable, nrow(data))
     if(bootstrap_parallel == FALSE) {
       pb = progress::progress_bar$new(total = bootstrap, format = "[:bar] :percent :eta", width = round(getOption("width")/2))
       models = list()
 
       for(b in 1:bootstrap) {
-        if(is.null(bootstrap_blocking_variable) ) {
-          indices <- sample(nrow(data),replace = TRUE)
-        } else {
-          sample_lvls = sample(unique(bootstrap_blocking_variable),length(unique(bootstrap_blocking_variable)),replace = TRUE)
-          indices = unlist(lapply(sample_lvls, function(lvl) which(bootstrap_blocking_variable == lvl)))
-        }
+        indices = c(bootstrap_rows(bootstrap_blocking_variable, nrow(data), held), held)
         #Alternative that doesn't require future editing when new arguments are added to dnn() (e.g. burnin, baseloss are missing)
         #call <- match.call()
         #call$data <- data[indices,]
@@ -691,7 +688,7 @@ dnn <- function(formula = NULL,
         # one warning with the count after the loop instead of one per diverged replicate
         m = muffle_na_loss(do.call(dnn, args = list(
           formula = old_formula, data = data[indices,], loss = loss, hidden = hidden, activation = activation, custom = custom, ce = ce,
-          bias = bias, validation = validation, lambda = lambda, alpha = alpha, lr = lr, dropout = dropout, hooks = hooks,
+          bias = bias, validation = replicate_validation(indices, held), lambda = lambda, alpha = alpha, lr = lr, dropout = dropout, hooks = hooks,
           optimizer = optimizer, batchsize = batchsize, shuffle = shuffle, epochs = epochs, plot = FALSE, verbose = FALSE,
           bootstrap = NULL, device = device_old, custom_parameters = custom_parameters, lr_scheduler = lr_scheduler, early_stopping = early_stopping, baseloss = baseloss, burnin = burnin,
           bootstrap_parallel = FALSE, masking = masking_formula, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE],
@@ -718,15 +715,10 @@ dnn <- function(formula = NULL,
       }
       parabar::configure_bar(type = "modern", format = "[:bar] :percent :eta", width = round(getOption("width")/2))
       models <- parabar::par_lapply(backend, 1:bootstrap, function(i) {
-        if(is.null(bootstrap_blocking_variable) ) {
-          indices <- sample(nrow(data),replace = TRUE)
-        } else {
-          sample_lvls = sample(unique(bootstrap_blocking_variable),length(unique(bootstrap_blocking_variable)),replace = TRUE)
-          indices = unlist(lapply(sample_lvls, function(lvl) which(bootstrap_blocking_variable == lvl)))
-        }
+        indices = c(bootstrap_rows(bootstrap_blocking_variable, nrow(data), held), held)
         m = muffle_na_loss(do.call(dnn, args = list(
           formula = old_formula, data = data[indices,], loss = loss, hidden = hidden, activation = activation, custom = custom, ce = ce,
-          bias = bias, validation = validation,lambda = lambda, alpha = alpha,lr = lr, dropout = dropout, hooks = hooks,
+          bias = bias, validation = replicate_validation(indices, held), lambda = lambda, alpha = alpha,lr = lr, dropout = dropout, hooks = hooks,
           optimizer = optimizer,batchsize = batchsize,shuffle = shuffle, epochs = epochs, plot = FALSE, verbose = FALSE,
           bootstrap = NULL, device = device_old, custom_parameters = custom_parameters, lr_scheduler = lr_scheduler, early_stopping = early_stopping, baseloss = baseloss, burnin = burnin,
           bootstrap_parallel = FALSE, masking = masking_formula, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE],
