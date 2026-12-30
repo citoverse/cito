@@ -5,6 +5,7 @@
 * `predict(type = "response")` of an mvp model returns the marginal occurrence probability, `Phi(eta / sqrt(1 + |L_j|^2))` with the latent factors integrated out, instead of the probability at latent factors of zero, which was too extreme for species with large loadings (in one simulation the RMSE to the true probability fell from 0.168 to 0.042). Everything computed on the response scale changes with it (log-loss, calibration); per-species AUC and `type = "class"` do not.
 
 * `predict()` of a `dnn()` returns one row per row of `newdata`, with NA where a predictor is NA, instead of dropping those rows; `terra::predict()` therefore works without `na.rm = TRUE`.
+* `mmn(data_augmentation = )` gives all images of a sample the same random flips and rotations, so co-registered images of one site stay aligned; before, each image drew its own. User-defined augmentation functions that draw from R's random number generator are synchronised in the same way. `sync_augmentation = FALSE` restores independent draws.
 
 ## New features
 * input masking: dnn(masking = ~ x1 + x2) hides predictors at random during training (rate drawn per row from U(0,1)) so that NA predictors can be predicted from; response columns named in masking are given as inputs and scored only where hidden (the conditional MLP++ of masked community models), predict(..., Y = ) conditions on them. mmn(masking = ~ modality) hides whole modalities

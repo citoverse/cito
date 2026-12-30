@@ -122,14 +122,20 @@ cito_dataset = torch::dataset(
     })
 
     if(!is.null(self$data_augmentation)) {
+      # one seed per sample, shared by all its images, so co-registered inputs get the same flips and rotations
+      sync = !isFALSE(attr(self$data_augmentation, "sync"))
+      seeds = sample.int(.Machine$integer.max, length(index))
       batch <- lapply(batch, function(x) {
         if(x$ndim < 3) return(x)
         x <- torch::torch_cat(lapply(1:(dim(x)[1]), function(i) {
-          sample <- x[i, drop=FALSE]
-          for(fn in self$data_augmentation) {
-            sample <- fn(sample)
+          augment = function() {
+            sample <- x[i, drop=FALSE]
+            for(fn in self$data_augmentation) {
+              sample <- fn(sample)
+            }
+            sample
           }
-          return(sample)
+          if(sync) with_seed(seeds[i], augment()) else augment()
         }))
         return(x)
       })
@@ -250,6 +256,14 @@ cito_dataset = torch::dataset(
     return(img)
   }
 )
+
+# evaluates expr with R's random number generator set to seed, and restores the generator afterwards
+with_seed = function(seed, expr) {
+  old = if(exists(".Random.seed", envir = globalenv(), inherits = FALSE)) get(".Random.seed", envir = globalenv()) else NULL
+  on.exit(if(is.null(old)) rm(".Random.seed", envir = globalenv()) else assign(".Random.seed", old, envir = globalenv()))
+  set.seed(seed)
+  expr
+}
 
 check_data_augmentation <- function(data_augmentation) {
   for(i in 1:length(data_augmentation)) {

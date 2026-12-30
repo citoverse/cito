@@ -23,6 +23,7 @@ mmn(
   batchsize = NULL,
   shuffle = TRUE,
   data_augmentation = NULL,
+  sync_augmentation = TRUE,
   epochs = 100,
   weights = NULL,
   early_stopping = Inf,
@@ -69,6 +70,8 @@ mmn(
 \item{shuffle}{Whether to shuffle the data before each epoch. Default is TRUE.}
 
 \item{data_augmentation}{A list of functions used for data augmentation. Elements must be either functions or strings corresponding to inbuilt data augmentation functions. See details for more information.}
+
+\item{sync_augmentation}{if TRUE (default), all images of a sample get the same random transformation, see the section on data augmentation.}
 
 \item{epochs}{Number of epochs to train the model. Default is 100.}
 
@@ -139,6 +142,10 @@ The specification works exactly as in \code{\link{dnn}} and \code{\link{cnn}} wi
 \item Arguments relating to the training (e.g. loss, lr, epochs, ...) have to be passed to mmn() instead.
 \item The names of the data variables (in this example: Y, tabular_data1, tabular_data2, image_data) must be available in \code{dataList} (named list).
 }
+}
+
+\section{Data augmentation:}{
+\code{data_augmentation} works as in \code{\link{cnn}} and is applied to every image input (tensors with 3 to 5 dimensions); tabular inputs are not augmented. With \code{sync_augmentation = TRUE}, the random draws are the same for all images of a sample, so co-registered images of one site (e.g. a Sentinel-2 patch and an elevation patch) are flipped and rotated together and stay aligned. This holds for the built-in "flip" and "rotate90" and for user-defined functions that draw from R's random number generator (\code{runif()}, \code{sample()}, ...); draws from torch's generator, such as the built-in "noise", stay independent per image. \code{sync_augmentation = FALSE} draws a transformation per image.
 }
 
 \section{Modality masking:}{

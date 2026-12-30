@@ -203,3 +203,38 @@ testthat::test_that("residuals() and fitted() of an mmn() use the training rows"
   testthat::expect_equal(as.vector(residuals(m)), y[rows] - as.vector(fitted(m)), tolerance = 1e-6)
   testthat::expect_length(residuals(m, type = "pearson"), length(rows))
 })
+
+
+testthat::test_that("data augmentation transforms all images of a sample alike, unless sync_augmentation = FALSE", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(6)
+  A = torch::torch_tensor(array(runif(2 * 3 * 8 * 8), c(2, 3, 8, 8)))
+  same = function(aug) {
+    ds = cito_dataset(A, A, torch::torch_tensor(matrix(1:2)), data_augmentation = aug)
+    mean(replicate(50, {
+      b = ds$.getbatch(1:2)
+      torch::torch_equal(b[[1]], b[[2]])
+    }))
+  }
+  shift = function(x) x$roll(sample(0:7, 1), 3)
+  aug = check_data_augmentation(list("flip", "rotate90", shift))
+  testthat::expect_equal(same(aug), 1)
+  attr(aug, "sync") = FALSE
+  testthat::expect_lt(same(aug), 0.5)
+  # the global stream is advanced, not reset
+  set.seed(1)
+  a = runif(1)
+  set.seed(1)
+  ds = cito_dataset(A, data_augmentation = check_data_augmentation(list("flip")))
+  ds$.getbatch(1:2)
+  testthat::expect_false(identical(runif(1), a))
+  n = 40
+  img = array(runif(n * 36), c(n, 1, 6, 6))
+  arch = create_architecture(conv(2), linear(4))
+  m = mmn(y ~ cnn(X = img, architecture = arch) + cnn(X = img2, architecture = arch), dataList = list(y = rnorm(n), img = img, img2 = img),
+          loss = "mse", epochs = 1L, data_augmentation = list("flip"), verbose = FALSE, plot = FALSE)
+  testthat::expect_true(attr(m$training_properties$data_augmentation, "sync"))
+  testthat::expect_error(mmn(y ~ cnn(X = img, architecture = arch), dataList = list(y = rnorm(n), img = img), loss = "mse", epochs = 1L,
+                             data_augmentation = list("flip"), sync_augmentation = FALSE, verbose = FALSE, plot = FALSE), NA)
+})

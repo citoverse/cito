@@ -19,6 +19,7 @@
 #' @param batchsize Batch size for training. If NULL, batchsize is 10% of the training data. Default is NULL.
 #' @param shuffle Whether to shuffle the data before each epoch. Default is TRUE.
 #' @param data_augmentation A list of functions used for data augmentation. Elements must be either functions or strings corresponding to inbuilt data augmentation functions. See details for more information.
+#' @param sync_augmentation if TRUE (default), all images of a sample get the same random transformation, see the section on data augmentation.
 #' @param epochs Number of epochs to train the model. Default is 100.
 #' @param weights weights or other values (can be also a matrix) that the likelihood has access to.
 #' @param early_stopping Number of epochs with no improvement after which training will be stopped. Default is Inf.
@@ -79,6 +80,9 @@
 #'    \item The names of the data variables (in this example: Y, tabular_data1, tabular_data2, image_data) must be available in \code{dataList} (named list).
 #' }
 #'
+#' # Data augmentation:
+#' \code{data_augmentation} works as in \code{\link{cnn}} and is applied to every image input (tensors with 3 to 5 dimensions); tabular inputs are not augmented. With \code{sync_augmentation = TRUE}, the random draws are the same for all images of a sample, so co-registered images of one site (e.g. a Sentinel-2 patch and an elevation patch) are flipped and rotated together and stay aligned. This holds for the built-in "flip" and "rotate90" and for user-defined functions that draw from R's random number generator (\code{runif()}, \code{sample()}, ...); draws from torch's generator, such as the built-in "noise", stay independent per image. \code{sync_augmentation = FALSE} draws a transformation per image.
+#'
 #' # Modality masking:
 #'
 #' \code{masking = ~ image_data + tabular_data2} hides the named modalities at random during training:
@@ -129,6 +133,7 @@ mmn <- function(formula,
                 batchsize = NULL,
                 shuffle = TRUE,
                 data_augmentation = NULL,
+                sync_augmentation = TRUE,
                 epochs = 100,
                 weights = NULL,
                 early_stopping = Inf,
@@ -216,7 +221,11 @@ mmn <- function(formula,
   # a batchsize of 0 gives a dataloader of length Inf that yields empty batches forever
   if(is.null(batchsize)) batchsize = max(1L, round(0.1*dim(Y)[1]))
 
-  if(!is.null(data_augmentation)) data_augmentation <- check_data_augmentation(data_augmentation)
+  checkmate::qassert(sync_augmentation, "B1")
+  if(!is.null(data_augmentation)) {
+    data_augmentation <- check_data_augmentation(data_augmentation)
+    attr(data_augmentation, "sync") <- sync_augmentation
+  }
 
   if(length(validation) == 1 && validation == 0) {
     valid <- NULL
