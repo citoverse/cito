@@ -1,4 +1,5 @@
 train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_new = FALSE, init_optimizer=TRUE, resume = FALSE){
+  checkpoints = model$training_properties$checkpoints
   model$net$to(device = device)
   model$loss$to(device = device)
   model$net$train(TRUE)
@@ -46,6 +47,25 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
       if(is.null(valid_dl)) best_train_loss = previous[best] else best_val_loss = previous[best]
       counter = nrow(done) - best + 1
     }
+  }
+
+  # a checkpoint continued on its own data repeats the uninterrupted run (data order, dropout, masks)
+  # the caller's generators are put back afterwards, a resume must not reset the session's random stream
+  if(resume && !is.null(model$checkpoint_rng)) {
+    caller = current_rng()
+    on.exit(restore_rng(caller), add = TRUE)
+    restore_rng(model$checkpoint_rng)
+  }
+  model$checkpoint_rng = NULL
+
+  # model.rds (data, settings) once per training, then the state it starts from; both carry the same id, so a
+  # state.rds left in the folder by another training is never combined with this model.rds
+  if(!is.null(checkpoints)) {
+    model$checkpoint_id = paste0(Sys.getpid(), "-", format(as.numeric(Sys.time()), digits = 16))
+    skeleton = model
+    skeleton$net = NULL
+    write_checkpoint(checkpoints$path, "model.rds", skeleton)
+    write_checkpoint(checkpoints$path, "state.rds", checkpoint_state(model, sum(!is.na(model$losses$train_l)), optimizer, scheduler, parameters), compress = FALSE)
   }
 
   if(is.null(model$losses)){
@@ -217,6 +237,10 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
       }
     }
 
+    if(!is.null(checkpoints) && epoch %% checkpoints$every == 0 && finite_weights(parameters)) {
+      write_checkpoint(checkpoints$path, "state.rds", checkpoint_state(model, epoch, optimizer, scheduler, parameters), compress = FALSE)
+    }
+
     ### early stopping ###
     if(counter >= model$training_properties$early_stopping) {
       break
@@ -232,11 +256,12 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
   model$last_epoch_net_state_dict <- torch::torch_serialize(model$net$state_dict())
   model$last_epoch_loss_state_dict <- torch::torch_serialize(model$loss$state_dict())
 
-  model$optimizer_state = list(optimizer = torch::torch_serialize(optimizer$state_dict()),
-                               scheduler = scheduler_state(scheduler),
-                               shapes = lapply(parameters, dim),
-                               config = model$training_properties[c("optimizer", "lr", "lr_scheduler")])
+  model$optimizer_state = optimizer_snapshot(model, optimizer, scheduler, parameters)
   model$optimizer = NULL
+  # non-finite weights (a diverged training) never overwrite the last checkpoint
+  if(!is.null(checkpoints) && finite_weights(parameters)) {
+    write_checkpoint(checkpoints$path, "state.rds", checkpoint_state(model, sum(!is.na(model$losses$train_l)), optimizer, scheduler, parameters), compress = FALSE)
+  }
 
   model$use_model_epoch <- "last"
   model$loaded_model_epoch <- "last"
@@ -246,6 +271,58 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
   model$loss$eval()
 
   return(model)
+}
+
+optimizer_snapshot = function(model, optimizer, scheduler, parameters) {
+  list(optimizer = torch::torch_serialize(optimizer$state_dict()),
+       scheduler = scheduler_state(scheduler),
+       shapes = lapply(parameters, dim),
+       config = model$training_properties[c("optimizer", "lr", "lr_scheduler")])
+}
+
+# everything train_model() changes; model.rds holds the rest, data included, so a checkpoint costs about three
+# copies of the weights (last, best, optimizer moments) however large the data are
+checkpoint_state = function(model, epoch, optimizer, scheduler, parameters) {
+  cpu = function(sd) torch::torch_serialize(lapply(sd, function(t) t$cpu()))
+  list(epoch = epoch,
+       checkpoint_id = model$checkpoint_id,
+       losses = if(epoch > 0) model$losses[seq_len(epoch), , drop = FALSE],
+       metrics = model$metrics,
+       hooks_result = model$hooks_result,
+       successfull = model$successfull,
+       last_epoch_net_state_dict = cpu(model$net$state_dict()),
+       last_epoch_loss_state_dict = cpu(model$loss$state_dict()),
+       best_epoch_net_state_dict = model$best_epoch_net_state_dict,
+       best_epoch_loss_state_dict = model$best_epoch_loss_state_dict,
+       optimizer_state = optimizer_snapshot(model, optimizer, scheduler, parameters),
+       checkpoint_rng = current_rng())
+}
+
+finite_weights = function(parameters) all(vapply(parameters, function(p) as.logical(p$isfinite()$all()$item()), logical(1)))
+
+current_rng = function() list(r = get0(".Random.seed", envir = globalenv(), inherits = FALSE), torch = torch::as_array(torch::torch_get_rng_state()))
+
+# saved under a temporary name and renamed, so that a job killed while writing leaves the previous checkpoint intact
+write_checkpoint = function(path, file, object, compress = TRUE) {
+  dir.create(path, showWarnings = FALSE, recursive = TRUE)
+  final = file.path(path, file)
+  tmp = file.path(path, paste0(".", file, ".tmp", Sys.getpid()))
+  saveRDS(object, tmp, compress = compress)
+  if(!file.rename(tmp, final)) {
+    unlink(tmp)
+    warning(sprintf("Could not write the checkpoint '%s'.", final), call. = FALSE)
+  }
+}
+
+replicate_checkpoints = function(checkpoints, b) {
+  if(!is.null(checkpoints)) checkpoints$path = file.path(checkpoints$path, paste0("replicate_", b))
+  checkpoints
+}
+
+restore_rng = function(rng) {
+  if(!is.null(rng$r)) assign(".Random.seed", rng$r, envir = globalenv())
+  else if(exists(".Random.seed", envir = globalenv(), inherits = FALSE)) rm(".Random.seed", envir = globalenv())
+  torch::torch_set_rng_state(torch::torch_tensor(rng$torch, dtype = torch::torch_uint8()))
 }
 
 # one penalty group for the network and one per e() and fe(); biases, frozen weights and loss parameters are never penalized (#106)
@@ -649,4 +726,63 @@ forward_net = function(model, inputs) {
   scored = if(is.null(model$model_properties$masking)) list() else list(scored = TRUE)
   if(inherits(model, "citodnn") && isTRUE(model$net$has_embeddings)) do.call(model$net, c(list(inputs[[1]], inputs[[2]]), scored))
   else do.call(model$net, c(list(inputs[[1]]), scored))
+}
+
+#' Checkpoints during training
+#'
+#' Configures \code{checkpoints} in \code{\link{dnn}}, \code{\link{cnn}} and \code{\link{mmn}}: the training is saved to a folder while it runs, so that a job that is killed (time limit, crash, lost connection) can be resumed with \code{\link{load_checkpoint}} and \code{\link{continue_training}}.
+#'
+#' @details
+#' The folder holds two files. \code{model.rds} is written once at the start of every training (\code{dnn()}, \code{cnn()}, \code{mmn()} or \code{continue_training()}) and holds the model object with its data, architecture and settings, but not its weights. \code{state.rds} is written right after it, then every \code{every} epochs and at the end of the training; it holds only what changes during training: the weights of the last and of the best epoch, the state of the optimizer and the learning rate scheduler, the losses and metrics so far, the epoch, and the state of the random number generators of R and torch. A checkpoint therefore costs two copies of the weights plus the optimizer state (none for "sgd" without momentum, two more copies for "adam"), however large the data are, and the data are written once per training. Both files are written under a temporary name and then renamed, so a job killed while writing leaves the previous checkpoint intact. Both carry an identifier of the training that wrote them, and \code{\link{load_checkpoint}} refuses a pair from different trainings.
+#'
+#' Only the latest state is kept. A state with non-finite weights (a diverged training) is not written, so the last finite one is kept. If the training stops because the loss stays above the baseline (\code{burnin}), the weights at the cancellation are written.
+#'
+#' Bootstrapped models (\code{dnn(bootstrap = )}) write one subfolder per replicate, \code{replicate_1}, \code{replicate_2}, ..., each of which can be loaded as a single model of class \code{citodnn}; an interrupted bootstrap cannot be resumed as a whole, as the resampled rows of the replicates are not saved. With hyperparameter tuning only the final model is saved, not the cross-validation fits.
+#'
+#' Use one folder per model: a new training in the same folder replaces the checkpoint of the previous one.
+#'
+#' @param path folder for the checkpoint files, created if it does not exist
+#' @param every write the training state every \code{every} epochs, counted over all trainings of the model (with \code{continue_training()}, its first epoch is epoch \code{nrow(losses) + 1}). The state is also written at the end of the training
+#' @return object of class \code{cito_checkpoints} to give to \code{\link{dnn}}, \code{\link{cnn}} or \code{\link{mmn}}
+#' @seealso \code{\link{load_checkpoint}}, \code{\link{continue_training}}
+#' @example /inst/examples/config_checkpoints-example.R
+#' @export
+config_checkpoints = function(path, every = 1L) {
+  checkmate::qassert(path, "S1")
+  checkmate::qassert(every, "X1[1,)")
+  structure(list(path = path, every = as.integer(every)), class = "cito_checkpoints")
+}
+
+#' Load a checkpoint
+#'
+#' Loads the model saved by \code{\link{config_checkpoints}} during training, as it was at the last written epoch.
+#'
+#' @details
+#' The returned model can be used like a fitted model (\code{predict()}, \code{summary()}, ...) or trained further with \code{\link{continue_training}}. Conditional effects are not loaded; \code{summary()} computes them for the loaded weights.
+#'
+#' \code{continue_training()} on the stored data resumes the training where it stopped: the optimizer and learning rate scheduler continue from their saved state, early stopping and the best epoch carry on from the saved losses, and the training keeps writing checkpoints into the same folder. For the duration of that training it also sets the random number generators of R and torch to their state at the checkpoint, so that on the CPU the resumed training gives the same weights as a training that was not interrupted; afterwards the session's generators are put back to their state before the call. On a GPU, dropout and the masks of \code{masking} draw from the CUDA generator, which is not saved, so the resumed run is equivalent but not identical. To finish the original budget, pass the remaining epochs, \code{epochs - nrow(model$losses)}.
+#'
+#' The stored data are those of the training that wrote the checkpoint, also after \code{continue_training()} with new data.
+#'
+#' @param path the folder given to \code{\link{config_checkpoints}}, or for a bootstrapped model one of its \code{replicate_} subfolders
+#' @param epoch "last" loads the weights of the last saved epoch, "best" those of the epoch with the lowest validation loss (or training loss without validation) so far
+#' @return a model of class citodnn, citocnn or citommn
+#' @seealso \code{\link{config_checkpoints}}, \code{\link{continue_training}}
+#' @example /inst/examples/config_checkpoints-example.R
+#' @export
+load_checkpoint = function(path, epoch = c("last", "best")) {
+  epoch = match.arg(epoch)
+  files = file.path(path, c("model.rds", "state.rds"))
+  if(!all(file.exists(files))) stop(sprintf("No checkpoint in '%s' (model.rds and state.rds are needed).", path), call. = FALSE)
+  model = readRDS(files[1])
+  state = readRDS(files[2])
+  if(!identical(model$checkpoint_id, state$checkpoint_id)) stop(sprintf("model.rds and state.rds in '%s' were written by different trainings. Use one folder per model.", path), call. = FALSE)
+  for(n in setdiff(names(state), "epoch")) model[n] = list(state[[n]])
+  model$training_properties$epoch = state$epoch
+  if(epoch == "best" && is.null(model$best_epoch_net_state_dict)) stop("The checkpoint has no best epoch yet.", call. = FALSE)
+  model$use_model_epoch = epoch
+  model$loaded_model_epoch = "none"
+  # computed after the training that wrote model.rds, so they belong to earlier weights; summary() recomputes them
+  model$conditional_effects = NULL
+  check_model(model)
 }

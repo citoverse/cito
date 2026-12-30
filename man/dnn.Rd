@@ -42,7 +42,8 @@ dnn(
   Y = NULL,
   masking = NULL,
   metrics = NULL,
-  metrics_train = FALSE
+  metrics_train = FALSE,
+  checkpoints = NULL
 )
 }
 \arguments{
@@ -121,6 +122,8 @@ training, see the section on input masking.}
 vector of built-in metrics, or a named list of built-in names and functions \code{function(pred, true)}, see the section on metrics}
 
 \item{metrics_train}{if TRUE, the metrics are also computed on the training data, from the minibatch outputs of each epoch}
+
+\item{checkpoints}{NULL (default) or checkpoints created with \code{\link{config_checkpoints}}: the training is saved to a folder while it runs and can be resumed with \code{\link{load_checkpoint}} and \code{\link{continue_training}}}
 }
 \value{
 An S3 object of class \code{"citodnn"} is returned. It is a list containing everything there is to know about the model and its training process.

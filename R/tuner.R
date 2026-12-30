@@ -103,6 +103,9 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
   return_models = tuning$return_models
 
   cat("Starting hyperparameter tuning...\n")
+  # only the final model is checkpointed, the cross-validation fits would overwrite each other
+  final_checkpoints = parameters$checkpoints
+  parameters$checkpoints = NULL
 
   blocks = parameters$bootstrap_blocking_variable
   if(is.null(tuning$blocking) && !is.null(blocks)) {
@@ -280,6 +283,7 @@ tuning_function = function(tuner, parameters, X, Y,Z, weights, data, formula, tu
 
   # fit best model
   cat("Fitting final model...\n")
+  parameters$checkpoints = final_checkpoints
   m = do.call(dnn, parameters)
   m$tuning = tune_df
   tuning$set = set

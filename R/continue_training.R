@@ -6,6 +6,8 @@
 #' @details
 #' Everything else is taken from the original fit: the loss and its parameters, the data augmentation of \code{\link{cnn}} and \code{\link{mmn}}, \code{metrics}, and for masked models the masking and, on the original data, the fixed validation mask (new data get a new one). Rows with \code{NA} in the response are kept as in the original fit (see "Missing values" in \code{\link{dnn}}); new data with \code{NA} in some responses are scored on their observed cells even if the original data had none. Losses and metrics of the new epochs are appended to \code{losses} and \code{metrics}.
 #'
+#' A model loaded with \code{\link{load_checkpoint}} resumes the interrupted training: on the stored data, the random number generators of R and torch are set to their state at the checkpoint for the duration of the training and put back afterwards (see \code{\link{load_checkpoint}}). The training keeps writing checkpoints into the folder of the original fit; change it with \code{changed_params = list(checkpoints = config_checkpoints(...))} or turn it off with \code{changed_params = list(checkpoints = NULL)}.
+#'
 #'
 #' @param model a model created by \code{\link{dnn}}, \code{\link{cnn}} or \code{\link{mmn}}
 #' @param ... class-specific arguments
@@ -131,11 +133,8 @@ continue_training.citodnn <- function(model,
   train_dl <- dls$train_dl
   valid_dl <- dls$valid_dl
 
-  model <- train_model(model = model,epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl, plot_new = TRUE, init_optimizer = init_optimizer, resume = !new_validation_split)
-
-  # predict(), summary() and the xAI functions all read model$data, so it has to describe
-  # the data the model was last trained on. xlvls is kept, the contrasts of the original
-  # fit define the input layer and must stay valid for newdata
+  # model$data describes the data of this training, for predict(), summary(), xAI and the checkpoint; xlvls is
+  # kept, the contrasts of the original fit define the input layer and must stay valid for newdata
   model$data$X = X_r
   model$data$Y = as.matrix(Y)
   model$data$data = data
@@ -143,6 +142,8 @@ continue_training.citodnn <- function(model,
   model$data$weights = weights_r
   model$data$validation = valid
   model$data$val_hidden = val_hidden
+
+  model <- train_model(model = model,epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl, plot_new = TRUE, init_optimizer = init_optimizer, resume = !new_validation_split)
 
   # the stored conditional effects refer to the weights before this call, summary(), plot()
   # and the analytical ALE would otherwise report the effects of the previous model
@@ -327,12 +328,12 @@ continue_training.citocnn <- function(model,
   train_dl <- dls$train_dl
   valid_dl <- dls$valid_dl
 
-  model <- train_model(model = model, epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl, plot_new = TRUE, init_optimizer = init_optimizer, resume = !new_validation_split)
-
   model$data$X = X_r
   model$data$Y = Y_r
   model$data$weights = weights_r
   model$data$validation = valid
+
+  model <- train_model(model = model, epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl, plot_new = TRUE, init_optimizer = init_optimizer, resume = !new_validation_split)
 
   return(model)
 }
@@ -440,11 +441,11 @@ continue_training.citommn <- function(model,
   train_dl <- dls$train_dl
   valid_dl <- dls$valid_dl
 
-  model <- train_model(model = model, epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl, plot_new = TRUE, init_optimizer = init_optimizer, resume = !new_validation_split)
-
   model$data$dataList = dataList
   model$data$weights = weights
   model$data$validation = valid
+
+  model <- train_model(model = model, epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl, plot_new = TRUE, init_optimizer = init_optimizer, resume = !new_validation_split)
 
   return(model)
 }

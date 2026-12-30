@@ -39,6 +39,7 @@
 #' @param metrics \code{NULL} (default), or performance metrics computed once per epoch next to the loss: a character
 #'   vector of built-in metrics, or a named list of built-in names and functions \code{function(pred, true)}, see the section on metrics
 #' @param metrics_train if TRUE, the metrics are also computed on the training data, from the minibatch outputs of each epoch
+#' @param checkpoints NULL (default) or checkpoints created with \code{\link{config_checkpoints}}: the training is saved to a folder while it runs and can be resumed with \code{\link{load_checkpoint}} and \code{\link{continue_training}}
 #' @param masking \code{NULL} or a one-sided formula naming the inputs that are hidden at random during
 #'   training, see the section on input masking.
 #'
@@ -366,7 +367,8 @@ dnn <- function(formula = NULL,
                 Y = NULL,
                 masking = NULL,
                 metrics = NULL,
-                metrics_train = FALSE) {
+                metrics_train = FALSE,
+                checkpoints = NULL) {
 
   tuner = check_hyperparameters(hidden = hidden ,
                                 bias = bias,
@@ -392,6 +394,7 @@ dnn <- function(formula = NULL,
   checkmate::qassert(plot, "B1")
   checkmate::qassert(verbose, "B1")
   checkmate::qassert(metrics_train, "B1")
+  checkmate::assert_class(checkpoints, "cito_checkpoints", null.ok = TRUE)
 
 
   device <- match.arg(device)
@@ -591,6 +594,7 @@ dnn <- function(formula = NULL,
                                 hooks = hooks,
                                 metrics = metrics,
                                 metrics_train = metrics_train,
+                                checkpoints = checkpoints,
                                 has_weights = ifelse(is.null(weights), FALSE, TRUE))
 
     out <- list()
@@ -691,7 +695,7 @@ dnn <- function(formula = NULL,
           optimizer = optimizer, batchsize = batchsize, shuffle = shuffle, epochs = epochs, plot = FALSE, verbose = FALSE,
           bootstrap = NULL, device = device_old, custom_parameters = custom_parameters, lr_scheduler = lr_scheduler, early_stopping = early_stopping, baseloss = baseloss, burnin = burnin,
           bootstrap_parallel = FALSE, masking = masking_formula, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE],
-          metrics = metrics, metrics_train = metrics_train
+          metrics = metrics, metrics_train = metrics_train, checkpoints = replicate_checkpoints(checkpoints, b)
         )))
         m$data$ordered_lvls = tmp_data$ordered_lvls
         pb$tick()
@@ -726,7 +730,7 @@ dnn <- function(formula = NULL,
           optimizer = optimizer,batchsize = batchsize,shuffle = shuffle, epochs = epochs, plot = FALSE, verbose = FALSE,
           bootstrap = NULL, device = device_old, custom_parameters = custom_parameters, lr_scheduler = lr_scheduler, early_stopping = early_stopping, baseloss = baseloss, burnin = burnin,
           bootstrap_parallel = FALSE, masking = masking_formula, weights = if(is.null(weights)) NULL else weights[indices, , drop = FALSE],
-          metrics = metrics, metrics_train = metrics_train
+          metrics = metrics, metrics_train = metrics_train, checkpoints = replicate_checkpoints(checkpoints, i)
         )))
         m$data$ordered_lvls = tmp_data$ordered_lvls
         slim_replicate(m, indices, source)

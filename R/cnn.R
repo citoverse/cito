@@ -30,6 +30,7 @@
 #' @param metrics \code{NULL} (default), or performance metrics computed once per epoch next to the loss: a character
 #'   vector of built-in metrics, or a named list of built-in names and functions \code{function(pred, true)}, see the section on metrics in \code{\link{dnn}}
 #' @param metrics_train if TRUE, the metrics are also computed on the training data, from the minibatch outputs of each epoch
+#' @param checkpoints NULL (default) or checkpoints created with \code{\link{config_checkpoints}}: the training is saved to a folder while it runs and can be resumed with \code{\link{load_checkpoint}} and \code{\link{continue_training}}
 #' @param masking \code{NULL} or a one-sided formula naming response columns (\code{.} = all of them) that are
 #'   given to the network as inputs, hidden at random during training, see the section on masking.
 #'
@@ -144,7 +145,8 @@ cnn <- function(X,
                 verbose = TRUE,
                 masking = NULL,
                 metrics = NULL,
-                metrics_train = FALSE) {
+                metrics_train = FALSE,
+                checkpoints = NULL) {
 
   if(is.null(custom)) {
     if(!inherits(architecture, "citoarchitecture")) stop("architecture is not an object of class 'citoarchitecture'. See ?create_architecture for more info.")
@@ -173,6 +175,7 @@ cnn <- function(X,
   checkmate::qassert(num_threads, "X1[1,)")
   checkmate::qassert(verbose, "B1")
   checkmate::qassert(metrics_train, "B1")
+  checkmate::assert_class(checkpoints, "cito_checkpoints", null.ok = TRUE)
   checkmate::assert(checkmate::checkNull(masking), checkmate::checkFormula(masking))
 
   # Only return the model properties if no Y specified (Used in mmn())
@@ -312,6 +315,7 @@ cnn <- function(X,
                               verbose = verbose,
                               metrics = metrics,
                               metrics_train = metrics_train,
+                              checkpoints = checkpoints,
                               has_weights = ifelse(is.null(weights), FALSE, TRUE))
 
   out <- list()

@@ -32,6 +32,7 @@
 #' @param metrics \code{NULL} (default), or performance metrics computed once per epoch next to the loss: a character
 #'   vector of built-in metrics, or a named list of built-in names and functions \code{function(pred, true)}, see the section on metrics in \code{\link{dnn}}
 #' @param metrics_train if TRUE, the metrics are also computed on the training data, from the minibatch outputs of each epoch
+#' @param checkpoints NULL (default) or checkpoints created with \code{\link{config_checkpoints}}: the training is saved to a folder while it runs and can be resumed with \code{\link{load_checkpoint}} and \code{\link{continue_training}}
 #' @param masking \code{NULL} or a one-sided formula naming the modalities, predictors of \code{dnn()} terms
 #'   and responses (\code{.} = all) that are hidden at random during training, see the sections on masking.
 #'
@@ -149,7 +150,8 @@ mmn <- function(formula,
                 num_threads = 4L,
                 masking = NULL,
                 metrics = NULL,
-                metrics_train = FALSE) {
+                metrics_train = FALSE,
+                checkpoints = NULL) {
 
   # symbols in the formula that are not in dataList (e.g. the architecture object) are
   # resolved where the formula was written, parent.frame() would be wrong whenever mmn()
@@ -173,6 +175,7 @@ mmn <- function(formula,
   checkmate::qassert(plot, "B1")
   checkmate::qassert(verbose, "B1")
   checkmate::qassert(metrics_train, "B1")
+  checkmate::assert_class(checkpoints, "cito_checkpoints", null.ok = TRUE)
   checkmate::qassert(num_threads, "X1[1,)")
 
   device <- match.arg(device)
@@ -292,6 +295,7 @@ mmn <- function(formula,
                               num_threads = num_threads,
                               metrics = metrics,
                               metrics_train = metrics_train,
+                              checkpoints = checkpoints,
                               has_weights = !is.null(weights))
 
   out <- list()
