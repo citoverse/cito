@@ -34,6 +34,10 @@ knitr::knit("E-CNN_and_MMN.Rmd.orig",
             output = "E-CNN_and_MMN.Rmd"
 )
 
+knitr::knit("F-Masking_and_conditional_predictions.Rmd.orig",
+            output = "F-Masking_and_conditional_predictions.Rmd"
+)
+
 setwd("../")
 
 pkgdown::build_site()
