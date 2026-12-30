@@ -14,5 +14,9 @@ predictions <- predict(nn.fit, iris[validation_set,])
 plot(iris[validation_set,]$Sepal.Length,predictions)
 # MAE
 mean(abs(predictions-iris[validation_set,]$Sepal.Length))
+
+# 95% prediction interval, gaussian loss
+nn.gauss <- dnn(Sepal.Length~., data = datasets::iris[-validation_set,], loss = "gaussian")
+head(predict(nn.gauss, iris[validation_set,], interval = "prediction"))
 }
 }

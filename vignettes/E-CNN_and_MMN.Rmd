@@ -1,7 +1,7 @@
 ---
 title: "Convolutional neural networks and multi-modal neural networks"
 author: "Maximilian Pichler"
-date: "2026-11-17"
+date: "2026-12-16"
 abstract: "This vignette demonstrates the use of CITO for complex data (CNN) and a mixture of complex and tabular data (MMN). CNN can be used for various tasks, such as image classification ('Is this image a dog or a cat?') and ecological tasks, such as multi-deep species distribution models (deepSDM), where the input could be an environmental time series or remote sensing data and the goal is to predict species occurrences. MMN extends CNN by combining complex data, such as satellite images, and tabular data, such as environmental or spatial information. Furthermore, MMN can combine complex data of different dimensions and scales (e.g. LiDAR 3D inputs and coloured 2D optical satellite images). This vignette explains how to prepare the data and suggests an example project structure."
 output:
  rmarkdown::html_vignette:
@@ -356,10 +356,10 @@ summary(model, n_permute = 5L)
 #> 
 #> ── Permutation importance of the data streams
 #>                                        Loss increase     SD  Share
-#> cnn(X = images, architecture = arch)          4.1979 0.3867 0.9959
-#> dnn(~Temp + Precip, data = covariates)        0.0174 0.0017 0.0041
+#> cnn(X = images, architecture = arch)          4.1382 0.3910 0.9953
+#> dnn(~Temp + Precip, data = covariates)        0.0194 0.0026 0.0047
 #> 
-#> Baseline loss 0.0455, 5 permutations per stream. A stream that contributes little
+#> Baseline loss 0.0418, 5 permutations per stream. A stream that contributes little
 #> can come out negative by chance; compare the estimate against its SD before reading it.
 ```
 
@@ -388,11 +388,11 @@ newdata <- list(images = shapes$data[1:5, , , , drop = FALSE],
                 covariates = covariates[1:5, ])
 predict(model, newdata = newdata)
 #>        [,1]
-#> 1 3.2689741
-#> 2 3.2994535
-#> 3 0.4620387
-#> 4 0.2301000
-#> 5 0.2752702
+#> 1 3.2411420
+#> 2 3.2653024
+#> 3 0.3492476
+#> 4 0.2037313
+#> 5 0.2719472
 ```
 
 Note:

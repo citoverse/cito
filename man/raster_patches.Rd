@@ -98,7 +98,7 @@ rasters, or outside R, with less memory, \code{gdal_translate -co TILED=YES -co 
 -co BLOCKYSIZE=128 -co COMPRESS=DEFLATE -co PREDICTOR=2 -co BIGTIFF=IF_SAFER x.tif x_tiled.tif}.
 The values are unchanged; only their arrangement in the file differs. Only the first image of the file
 is read (no overviews).
-The number of reader threads is \code{num_threads} of \code{\link{cnn}}; \code{\link{mmn}} uses 4.
+The number of reader threads is \code{num_threads} of \code{\link{cnn}} or \code{\link{mmn}}. On Windows, \code{\link{raster_close}} releases the file.
 
 Missing pixels are those outside the raster, \code{NaN}, and pixels equal to the NoData value of
 the GDAL_NODATA tag. Masks, alpha bands (read as an ordinary band), and scale and offset metadata
@@ -117,7 +117,7 @@ modification time is not noticed; a file whose dimensions changed is refused.
 }
 \examples{
 \donttest{
-if(torch::torch_is_installed() && cito:::cito_decoder_available()[["tiff"]]){
+if(torch::torch_is_installed() && cito::cito_decoder_available()[["tiff"]]){
 library(cito)
 
 # a small georeferenced raster stands in for a large satellite scene

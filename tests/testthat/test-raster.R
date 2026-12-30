@@ -100,6 +100,7 @@ test_that("a TIFF without georeferencing is addressed in pixels", {
 })
 
 test_that("cnn and mmn train, predict and survive saveRDS on raster inputs", {
+  skip_on_cran()
   skip_if_no_torch()
   skip_if_not(isTRUE(cito:::cito_decoder_available()[3]), "cito built without libtiff")
   set.seed(2)
@@ -186,6 +187,7 @@ test_that("loaders share one reader per raster", {
 })
 
 test_that("transform, standardize, fill and the missing-pixel channel are applied in that order", {
+  skip_on_cran()
   skip_if_no_torch()
   skip_if_not(isTRUE(cito:::cito_decoder_available()[3]), "cito built without libtiff")
   f = raster_file("raster.tif")

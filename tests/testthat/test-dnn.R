@@ -21,7 +21,6 @@ scenarios =
 
 testthat::test_that("DNN architecture", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
   for(i in 1:length(scenarios)) {
     .n = wrap_dnn(scenarios[[i]])
@@ -47,26 +46,25 @@ testthat::test_that("DNN architecture", {
 
 testthat::test_that("DNN save and reload", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
-  testthat::skip_on_cran()
   set.seed(222)
-  validation_set<- sample(c(1:nrow(datasets::iris)),25)
-
-  # Build and train  Network
-  nn.fit<- dnn(Sepal.Length~., data = datasets::iris[-validation_set,], epochs = 5L, verbose = FALSE, plot = FALSE)
-  saveRDS(nn.fit, "test_model.RDS")
-  nn.fit = readRDS("test_model.RDS")
+  torch::torch_manual_seed(222)
+  validation_set = sample(c(1:nrow(iris_s)),25)
+  nn.fit = dnn(Sepal.Length~., data = iris_s[-validation_set,], epochs = 5L, verbose = FALSE, plot = FALSE)
+  expect_fitted(nn.fit)
+  f = tempfile(fileext = ".RDS")
+  on.exit(unlink(f))
+  saveRDS(nn.fit, f)
+  nn.fit = readRDS(f)
   testthat::expect_error({.n = predict(nn.fit)}, NA)
-  testthat::expect_error({.n = predict(nn.fit, newdata = datasets::iris[validation_set,])}, NA)
+  expect_finite_predictions(nn.fit, newdata = iris_s[validation_set,])
   testthat::expect_error({.n = continue_training(nn.fit,epochs = 5)}, NA)
-  file.remove("test_model.RDS")
+  expect_fitted(.n)
 })
 
 testthat::test_that("DNN custom loss and custom parameters", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   custom_loss = function(pred, true) {
@@ -76,17 +74,17 @@ testthat::test_that("DNN custom loss and custom parameters", {
 
   testthat::expect_error({
     testthat::skip_on_cran()
-    testthat::skip_on_ci()
     skip_if_no_torch()
 
     nn.fit<- dnn(Sepal.Length~.,
-                 data = datasets::iris,
+                 data = iris_s,
                  loss = custom_loss,
                  epochs = 2L,
                  verbose = FALSE,
                  plot = FALSE,
                  custom_parameters = list(scale = 1.0))
     }, NA)
+  expect_fitted(nn.fit)
 
   create_cov = function(LU, Diag) {
     return(torch::torch_matmul(LU, LU$t()) + torch::torch_diag(Diag$exp()+0.01))
@@ -100,11 +98,10 @@ testthat::test_that("DNN custom loss and custom parameters", {
 
   testthat::expect_error({
     testthat::skip_on_cran()
-    testthat::skip_on_ci()
     skip_if_no_torch()
 
   nn.fit<- dnn(cbind(Sepal.Length, Sepal.Width, Petal.Length)~.,
-               data = datasets::iris,
+               data = iris_s,
                lr = 0.01,
                epochs = 200L,
                loss = custom_loss_MVN,
@@ -113,31 +110,46 @@ testthat::test_that("DNN custom loss and custom parameters", {
                custom_parameters = list(SigmaDiag =  rep(0., 3),
                                         SigmaPar = matrix(rnorm(6, sd = 0.001), 3, 2)))
   }, NA)
+  # final/baseline loss, mean + 5 SD over 30 seeds: 0.42
+  expect_fitted(nn.fit, below_baseline = 0.45)
 
 })
 
 
 
+testthat::test_that("a diverged fit is reported as unsuccessful", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+
+  set.seed(1)
+  torch::torch_manual_seed(1)
+  testthat::expect_warning({m = dnn(Sepal.Length ~ ., data = datasets::iris, lr = 100, epochs = 5L, verbose = FALSE, plot = FALSE)}, "Loss is")
+  testthat::expect_equal(m$successfull, 0)
+})
+
 testthat::test_that("DNN coef accuracy check",{
 
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
+  set.seed(42)
+  torch::torch_manual_seed(42)
   data <- as.data.frame(matrix(rnorm(n=200*10, mean= 0, sd=1),nrow=200,ncol=10))
   coefs <- runif(n=10)
   data$Y <- apply(data,1,function(x) sum(x*coefs))
 
   nn.fit<- dnn(Y~., data=data, hidden= NULL,epochs=200, verbose = FALSE, plot = FALSE)
-
-  testthat::expect_lt(max(abs((unlist(coef(nn.fit))[-1] - coefs))), 1e02)
-
+  # noise-free: over 30 seeds the final/baseline loss stayed below 1e-12 and the coefficient error below 1e-6
+  expect_fitted(nn.fit, below_baseline = 1e-6)
+  p = coef(nn.fit)$net_parameters
+  w = setNames(p$l_1.weight[1, ], colnames(nn.fit$data$X))
+  testthat::expect_lt(max(abs(w[paste0("V", 1:10)] - coefs)), 1e-4)
+  testthat::expect_lt(abs(p$l_1.bias), 1e-4)
 })
 
 testthat::test_that("DNN baseline loss check",{
 
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   Y = rbinom(50, 1, 0.5)
@@ -165,34 +177,50 @@ testthat::test_that("DNN baseline loss check",{
 })
 
 
+testthat::test_that("burnin cancels a fit whose loss is still above the baseloss, and only then", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+
+  set.seed(1)
+  torch::torch_manual_seed(1)
+  d = data.frame(Y = rnorm(50), X = rnorm(50))
+  m = dnn(Y ~ X, data = d, baseloss = 1e-8, burnin = 2L, epochs = 10L, verbose = FALSE, plot = FALSE)
+  testthat::expect_equal(m$successfull, 0)
+  testthat::expect_equal(sum(!is.na(m$losses$train_l)), 2L)
+  m = dnn(Y ~ X, data = d, baseloss = 1e8, burnin = 2L, epochs = 10L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
+  testthat::expect_equal(sum(!is.na(m$losses$train_l)), 10L)
+})
+
+
 testthat::test_that("DNN hyperparameter tuning",{
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
 
-  testthat::expect_error({.n = dnn(Species~., data=iris,loss="cross-entropy",epochs=3,lr=tune(), tuning=config_tuning(steps=2, CV = 2))}, NA)
-  testthat::expect_error({.n = dnn(Species~., data=iris,loss="cross-entropy",epochs=3,lr=tune(values=c(0.01, 0.1)), tuning=config_tuning(steps=2, CV = 2))}, NA)
-  testthat::expect_error({.n = dnn(Species~., data=iris,loss="cross-entropy",epochs=3,lr=tune(values=c(0.01, 0.1)), bias=tune(), tuning=config_tuning(steps=2, CV = 2))}, NA)
-  testthat::expect_error({.n = dnn(Species~., data=iris,loss="cross-entropy",epochs=3,lr=tune(values=c(0.01, 0.1)), bias=tune(),activation=tune(values=c("selu","relu")), tuning=config_tuning(steps=2, CV = 2))}, NA)
-  testthat::expect_error({.n = dnn(Species~., data=iris,loss="cross-entropy",epochs=3,lr=tune(values=c(0.01, 0.1)), bias=tune(),activation=tune(),dropout=tune(), tuning=config_tuning(steps=2, CV = 2))}, NA)
-  testthat::expect_error({.n = dnn(Species~., data=iris,loss="cross-entropy",epochs=3,lr=tune(values=c(0.01, 0.1)), bias=tune(),activation=tune(),dropout=tune(c(0.2, 0.3)), tuning=config_tuning(steps=2, CV = 2))}, NA)
+  testthat::expect_error({.n = dnn(Species~., data=iris_s,loss="cross-entropy",epochs=3,lr=tune(), tuning=config_tuning(steps=2, CV = 2))}, NA)
+  testthat::expect_error({.n = dnn(Species~., data=iris_s,loss="cross-entropy",epochs=3,lr=tune(values=c(0.01, 0.1)), tuning=config_tuning(steps=2, CV = 2))}, NA)
+  testthat::expect_error({.n = dnn(Species~., data=iris_s,loss="cross-entropy",epochs=3,lr=tune(values=c(0.01, 0.1)), bias=tune(), tuning=config_tuning(steps=2, CV = 2))}, NA)
+  testthat::expect_error({.n = dnn(Species~., data=iris_s,loss="cross-entropy",epochs=3,lr=tune(values=c(0.01, 0.1)), bias=tune(),activation=tune(values=c("selu","relu")), tuning=config_tuning(steps=2, CV = 2))}, NA)
+  testthat::expect_error({.n = dnn(Species~., data=iris_s,loss="cross-entropy",epochs=3,lr=tune(values=c(0.01, 0.1)), bias=tune(),activation=tune(),dropout=tune(), tuning=config_tuning(steps=2, CV = 2))}, NA)
+  testthat::expect_error({.n = dnn(Species~., data=iris_s,loss="cross-entropy",epochs=3,lr=tune(values=c(0.01, 0.1)), bias=tune(),activation=tune(),dropout=tune(c(0.2, 0.3)), tuning=config_tuning(steps=2, CV = 2))}, NA)
 
-  testthat::expect_error({.n = dnn(Species~., data=iris,loss="cross-entropy",epochs=3,lr=tune(values=c(0.01, 0.1)), bias=tune(),activation=tune(),dropout=tune(c(0.2, 0.3)), tuning=config_tuning(steps=2, CV = 2))}, NA)
+  testthat::expect_error({.n = dnn(Species~., data=iris_s,loss="cross-entropy",epochs=3,lr=tune(values=c(0.01, 0.1)), bias=tune(),activation=tune(),dropout=tune(c(0.2, 0.3)), tuning=config_tuning(steps=2, CV = 2))}, NA)
 
-  testthat::expect_error({.n = dnn(Species~., data=iris,loss="cross-entropy",epochs=3,lr=tune(values=c(0.01, 0.1)), bias=tune(),activation=tune(),dropout=tune(c(0.2, 0.3)),
+  testthat::expect_error({.n = dnn(Species~., data=iris_s,loss="cross-entropy",epochs=3,lr=tune(values=c(0.01, 0.1)), bias=tune(),activation=tune(),dropout=tune(c(0.2, 0.3)),
                               tuning=config_tuning(steps=2, CV = 2))}, NA)
 
-  testthat::expect_error({.n = dnn(Species~., data=iris,loss="cross-entropy",lr=tune(values=c(0.01, 0.1)), epochs = tune(1, 4),bias=tune(),activation=tune(),dropout=tune(values=c(0.2, 0.3)),
+  testthat::expect_error({.n = dnn(Species~., data=iris_s,loss="cross-entropy",lr=tune(values=c(0.01, 0.1)), epochs = tune(1, 4),bias=tune(),activation=tune(),dropout=tune(values=c(0.2, 0.3)),
                               tuning=config_tuning(steps=2, CV = 2))}, NA)
-  testthat::expect_error({.n = dnn(Species~., data=iris,loss="cross-entropy", lr=tune(values=c(0.01, 0.1)), epochs=tune(1, 4),batchsize = tune(),bias=tune(),activation=tune(),dropout=tune(0.2, 0.3),
+  testthat::expect_error({.n = dnn(Species~., data=iris_s,loss="cross-entropy", lr=tune(values=c(0.01, 0.1)), epochs=tune(1, 4),batchsize = tune(),bias=tune(),activation=tune(),dropout=tune(0.2, 0.3),
                               tuning=config_tuning(steps=2, CV = 2))}, NA)
 
-  testthat::expect_error({.n = dnn(Species~., data=iris,loss="cross-entropy", lr=tune(values=c(0.01, 0.1)), epochs=tune(1, 4),batchsize = tune(values = c(10, 20)),bias=tune(),activation=tune(),dropout=tune(0.2, 0.3),
+  testthat::expect_error({.n = dnn(Species~., data=iris_s,loss="cross-entropy", lr=tune(values=c(0.01, 0.1)), epochs=tune(1, 4),batchsize = tune(values = c(10, 20)),bias=tune(),activation=tune(),dropout=tune(0.2, 0.3),
                               tuning=config_tuning(steps=2, CV = 2))}, NA)
 
   skip_if_not_installed_version()
-  testthat::expect_error({.n = dnn(Sepal.Length~., data=iris,loss="gaussian", lr=tune(values=c(0.01, 0.1)), epochs=tune(1, 4),batchsize = tune(values = c(10, 20)),bias=tune(),activation=tune(),dropout=tune(0.2, 0.3),
+  testthat::expect_error({.n = dnn(Sepal.Length~., data=iris_s,loss="gaussian", lr=tune(values=c(0.01, 0.1)), epochs=tune(1, 4),batchsize = tune(values = c(10, 20)),bias=tune(),activation=tune(),dropout=tune(0.2, 0.3),
                               tuning=config_tuning(steps=2, CV = 2, parallel = 2L))}, NA)
 
   })

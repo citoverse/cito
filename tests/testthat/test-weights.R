@@ -28,12 +28,12 @@ w <- runif(n, 0.5, 1.5)
 
 testthat::test_that("DNN weights are accepted, stored and reused (vector and matrix)", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   # vector weights
   m <- dnn(Y ~ X1 + X2, data = df, loss = weighted_mse, weights = w,
            epochs = 2L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
   testthat::expect_true(m$training_properties$has_weights)
   testthat::expect_equal(nrow(m$data$weights), n)
   testthat::expect_error({.p <- predict(m)}, NA)
@@ -41,6 +41,7 @@ testthat::test_that("DNN weights are accepted, stored and reused (vector and mat
   # matrix weights
   m2 <- dnn(Y ~ X1 + X2, data = df, loss = weighted_mse, weights = matrix(w, ncol = 1L),
             epochs = 2L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m2)
   testthat::expect_true(m2$training_properties$has_weights)
   testthat::expect_equal(nrow(m2$data$weights), n)
 })
@@ -48,7 +49,6 @@ testthat::test_that("DNN weights are accepted, stored and reused (vector and mat
 
 testthat::test_that("DNN weights work with a validation split (with and without embeddings)", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   # validation split, no embeddings
@@ -56,64 +56,71 @@ testthat::test_that("DNN weights work with a validation split (with and without 
     m <- dnn(Y ~ X1 + X2, data = df, loss = weighted_mse, weights = w,
              validation = 0.3, epochs = 2L, verbose = FALSE, plot = FALSE)
   }, NA)
+  expect_fitted(m)
 
   # validation split + embeddings (exercises the X / Z / weights / Y data loader path)
   testthat::expect_error({
     m <- dnn(Y ~ X1 + e(Cat), data = df, loss = weighted_mse, weights = w,
              validation = 0.3, epochs = 2L, verbose = FALSE, plot = FALSE)
   }, NA)
+  expect_fitted(m)
 })
 
 
 testthat::test_that("continue_training reuses stored weights and accepts new ones", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   m <- dnn(Y ~ X1 + X2, data = df, loss = weighted_mse, weights = w,
            epochs = 2L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
 
   # (a) continue on original data -> weights are reused automatically
   testthat::expect_error({m_a <- continue_training(m, epochs = 2L)}, NA)
+  expect_fitted(m_a)
   testthat::expect_true(m_a$training_properties$has_weights)
 
   # (b) continue with explicitly supplied new weights
   w_new <- runif(n, 0.5, 1.5)
   testthat::expect_error({m_b <- continue_training(m, epochs = 2L, weights = w_new)}, NA)
+  expect_fitted(m_b)
   testthat::expect_true(m_b$training_properties$has_weights)
 
   # (c) continue on new data together with new weights
   df_new <- df[1:40, ]
   w_sub  <- runif(40, 0.5, 1.5)
   testthat::expect_error({m_c <- continue_training(m, epochs = 2L, data = df_new, weights = w_sub)}, NA)
+  expect_fitted(m_c)
   testthat::expect_true(m_c$training_properties$has_weights)
 
   # (d) continue on new data without weights -> unweighted, must not crash
   testthat::expect_error({m_d <- continue_training(m, epochs = 2L, data = df_new)}, NA)
+  expect_fitted(m_d)
   testthat::expect_false(m_d$training_properties$has_weights)
 
   # (e) mismatched weight length is reported clearly
-  testthat::expect_error(continue_training(m, epochs = 1L, weights = runif(5)))
+  testthat::expect_error(continue_training(m, epochs = 1L, weights = runif(5)), "same number of samples")
 })
 
 
 testthat::test_that("DNN weights work with bootstrapping", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   m <- dnn(Y ~ X1 + X2, data = df, loss = weighted_mse, weights = w,
            bootstrap = 2L, epochs = 2L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
   testthat::expect_s3_class(m, "citodnnBootstrap")
   testthat::expect_true(all(sapply(m$models, function(mod) mod$training_properties$has_weights)))
   testthat::expect_error({.p <- predict(m)}, NA)
   testthat::expect_error({m2 <- continue_training(m, epochs = 1L)}, NA)
+  expect_fitted(m2)
 })
 
 
 testthat::test_that("DNN weights work with hyperparameter tuning", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
   testthat::expect_error({
@@ -121,13 +128,13 @@ testthat::test_that("DNN weights work with hyperparameter tuning", {
              lr = tune(values = c(0.01, 0.1)), epochs = 2L,
              tuning = config_tuning(steps = 2, CV = 2), verbose = FALSE, plot = FALSE)
   }, NA)
+  expect_fitted(m)
   testthat::expect_error({.p <- predict(m)}, NA)
 })
 
 
 testthat::test_that("CNN weights are accepted, stored and reused", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   set.seed(42)
@@ -138,12 +145,14 @@ testthat::test_that("CNN weights are accepted, stored and reused", {
 
   m <- cnn(X, Y, architecture, loss = weighted_mse, weights = wc,
            epochs = 2L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
   testthat::expect_true(m$training_properties$has_weights)
   testthat::expect_equal(nrow(m$data$weights), 80)
   testthat::expect_error({.p <- predict(m)}, NA)
 
   # continue on original data reuses the stored weights
   testthat::expect_error({m_a <- continue_training(m, epochs = 1L)}, NA)
+  expect_fitted(m_a)
   testthat::expect_true(m_a$training_properties$has_weights)
 
   # continue with a validation split + reused weights
@@ -152,12 +161,12 @@ testthat::test_that("CNN weights are accepted, stored and reused", {
                validation = 0.25, epochs = 2L, verbose = FALSE, plot = FALSE)
     continue_training(m_v, epochs = 1L)
   }, NA)
+  expect_fitted(m_v)
 })
 
 
 testthat::test_that("weighted custom loss receives torch tensors for the baseloss and within bootstrapping", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   # tensor-only weighted loss (e.g. citoMove), uses tensor methods on weights and
@@ -171,21 +180,23 @@ testthat::test_that("weighted custom loss receives torch tensors for the baselos
   # baseloss = NULL (default) computes the baseloss with weights, must pass a tensor
   testthat::expect_error({m = dnn(Y ~ X1 + X2, data = df, loss = weighted_mse_tensor, weights = w,
                                   epochs = 2L, verbose = FALSE, plot = FALSE)}, NA)
+  expect_fitted(m)
 
   # same within bootstrapping (each replicate re-calls dnn())
   testthat::expect_error({mb = dnn(Y ~ X1 + X2, data = df, loss = weighted_mse_tensor, weights = w,
                                    bootstrap = 2L, epochs = 2L, verbose = FALSE, plot = FALSE)}, NA)
+  expect_fitted(mb)
 
   # baseloss (and burnin) must be forwarded to the bootstrap replicates
   testthat::expect_error({mb = dnn(Y ~ X1 + X2, data = df, loss = weighted_mse_tensor, weights = w,
                                    baseloss = FALSE, bootstrap = 2L, epochs = 2L, verbose = FALSE, plot = FALSE)}, NA)
+  expect_fitted(mb)
   testthat::expect_true(isFALSE(mb$models[[1]]$training_properties$baseloss))
 })
 
 
 testthat::test_that("weights are rejected for likelihoods that cannot use them", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   # the built-in likelihoods have no weights argument, this has to fail before training starts
@@ -203,7 +214,7 @@ testthat::test_that("weights are rejected for likelihoods that cannot use them",
 
 testthat::test_that("tuning works with a custom loss that is not defined globally", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
 
   # the loss reaches tuning_function() as a symbol, it has to be evaluated before
@@ -218,10 +229,12 @@ testthat::test_that("tuning works with a custom loss that is not defined globall
       m <- dnn(Y ~ X1 + X2, data = df, loss = local_loss, lr = tune(values = c(0.01, 0.1)),
                epochs = 2L, tuning = config_tuning(steps = 2, CV = 2), verbose = FALSE, plot = FALSE)
     }, NA)
+    expect_fitted(m)
     testthat::expect_error({
       m <- dnn(Y ~ X1 + X2, data = df, loss = local_loss, weights = w, lr = tune(values = c(0.01, 0.1)),
                epochs = 2L, tuning = config_tuning(steps = 2, CV = 2), verbose = FALSE, plot = FALSE)
     }, NA)
+    expect_fitted(m)
   })
 })
 
@@ -230,8 +243,10 @@ testthat::test_that("DNN weights work with the X/Y interface and stay with their
   skip_if_no_torch()
   X <- as.matrix(df[, c("X1", "X2")])
   m <- dnn(X = X, Y = df$Y, loss = weighted_mse, weights = w, epochs = 1L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
   testthat::expect_equal(as.vector(m$data$weights), w)
   rownames(X) <- paste0("r", seq_len(n))
   m <- dnn(X = X, Y = df$Y, loss = weighted_mse, weights = w, epochs = 1L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
   testthat::expect_equal(as.vector(m$data$weights), w)
 })

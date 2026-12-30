@@ -395,8 +395,6 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
           }
         }
 
-        if(!is.null(self$parameters)) list2env(self$parameters, envir = environment(fun=self$loss.fkt))
-
         Y_base <- torch::torch_tensor(matrix(colMeans(Y), nrow(Y), ncol(Y), byrow = TRUE), dtype = torch::torch_float32())
         if(is.null(baseloss)) {
 
@@ -407,8 +405,12 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
         else self$baseloss = baseloss
       },
       forward = function(pred, true, weights = NULL) {
-        if("weights" %in% names(formals(self$loss.fkt))) return(self$loss.fkt(pred=pred, true=true, weights = weights))
-        else return(self$loss.fkt(pred=pred, true=true))
+        # bound per call: after to(device), clone or readRDS the parameters are new tensors, and the
+        # user's environment (often the global one) must not be written to
+        f = self$loss.fkt
+        if(length(self$parameters)) environment(f) = list2env(self$parameters, parent = environment(self$loss.fkt))
+        if("weights" %in% names(formals(f))) return(f(pred=pred, true=true, weights = weights))
+        else return(f(pred=pred, true=true))
         },
       link = function(x) {x},
       invlink = function(x) {x},
@@ -451,6 +453,7 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
         parameter_link = function() {
           as.numeric((torch::nnf_softplus(self$parameter) + 0.0001)$cpu())
         },
+        simulate = function(pred) response_distribution(self, pred)$r(),
         format_Y = function(Y) {
           assert_Y_numeric(Y)
 
@@ -486,6 +489,7 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
         forward = function(pred, true) {
           return(torch::distr_poisson(self$invlink(pred))$log_prob(true)$negative())
         },
+        simulate = function(pred) response_distribution(self, pred)$r(),
         format_Y = function(Y) {
           assert_Y_numeric(Y)
 
@@ -515,6 +519,7 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
             else self$control_level <- NULL
           }
 
+          if(!is.null(self$control_level)) self$levels <- if(is.numeric(Y)) c("0", "1") else levels(factor(if(is.data.frame(Y)) Y[,1] else Y))
           self$y_dim = 1
           if(is.null(self$control_level)) self$responses <- "p(success)"
           else self$responses <- paste0("p(NOT ", self$control_level, ")")
@@ -546,6 +551,7 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
           # nll = nll/n # normalize
           return(nll)
         },
+        simulate = function(pred, size) response_distribution(self, pred, size)$r(),
         format_Y = function(Y) {
           assert_Y_binomial(Y)
 
@@ -617,6 +623,7 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
       forward = function(pred, true) {
         return(torch::distr_bernoulli(probs = torch::torch_sigmoid(pred))$log_prob(true)$negative())
       },
+      simulate = function(pred) response_distribution(self, pred)$r(),
       link = function(x) {torch::torch_tensor(stats::binomial("logit")$linkfun(as.matrix(x$cpu())), dtype = torch::torch_float32())},
       invlink = function(x) {torch::torch_sigmoid(x)},
       format_Y = function(Y) {
@@ -895,24 +902,7 @@ get_loss <- function(loss, Y, custom_parameters, baseloss = NULL, weights = NULL
       parameter_link = function() {
         as.numeric((1.0/(torch::nnf_softplus(self$parameter)+0.0001))$cpu())
       },
-      simulate = function(pred) {
-        theta_tmp = self$parameter_link()
-        probs = 1.0 - theta_tmp/(theta_tmp + pred)
-        total_count = theta_tmp
-
-        if(is.matrix(pred)) {
-          sim = sapply(1:ncol(pred), function(i) {
-            logits = log(probs[,i]) - log1p(-probs[,i])
-            stats::rpois(length(logits), exp(-logits))
-            return( stats::rpois(length(logits), stats::rgamma(length(logits),total_count[i], exp(- logits ))) )
-          })
-        } else {
-          logits = log(probs) - log1p(-probs)
-          stats::rpois(length(pred), exp(-logits))
-          sim = stats::rpois(length(pred), stats::rgamma(length(pred),total_count, exp(- logits )))
-        }
-        return(sim)
-      }
+      simulate = function(pred) response_distribution(self, pred)$r()
     )
   } else {
     stop("Loss not implemented.")
@@ -1158,6 +1148,137 @@ re_init = function(param, param_r) {
   return(param)
 }
 
+# binomial and bernoulli have one column per response, which.max over it gave every row the same class (#137)
+class_prediction = function(loss, pred) {
+  if(inherits(loss, c("mean squared error loss", "mean absolute error loss", "gaussian loss", "poisson loss", "negative binomial loss")))
+    stop("type = 'class' is only available for classification losses (cross-entropy, binomial, bernoulli, multinomial, clogit, mvp).", call. = FALSE)
+  if(inherits(loss, c("binomial loss", "bernoulli loss", "multivariate probit loss"))) {
+    lv = loss$levels
+    if(is.null(lv) && !is.null(loss$control_level) && loss$control_level != "0")
+      stop("The class labels are not stored in models fitted with cito <= 1.2, use type = 'response' or refit the model.", call. = FALSE)
+    if(is.null(lv)) lv = c("0", "1")
+    if(ncol(pred) > 1) return((pred >= 0.5) * 1L)
+    return(stats::setNames(factor(lv[(pred[, 1] >= 0.5) + 1L], levels = lv), rownames(pred)))
+  }
+  if(ncol(pred) == 1) stop("type = 'class' needs one output per class, or a binomial, bernoulli or mvp loss.", call. = FALSE)
+  responses = if(is.null(loss$responses)) seq_len(ncol(pred)) else loss$responses
+  stats::setNames(factor(responses[apply(pred, 1, which.max)], levels = responses), rownames(pred))
+}
+
+# the response distribution of the likelihood losses at the response-scale mean mu, one column per response;
+# binomial on the scale of proportions, with the number of trials per row in size
+response_distribution = function(loss, mu, size = NULL) {
+  assert_likelihood(loss)
+  mu = as.matrix(mu)
+  n = length(mu)
+  par = if(inherits(loss, c("gaussian loss", "negative binomial loss"))) loss$parameter_link()[col(mu)]
+  as_mu = function(x) matrix(x, nrow(mu), ncol(mu), dimnames = dimnames(mu))
+  d = switch(class(loss)[1],
+    "gaussian loss" = list(r = function() stats::rnorm(n, mu, par), var = par^2, q = function(p) stats::qnorm(p, mu, par)),
+    "poisson loss" = list(r = function() stats::rpois(n, mu), var = mu, q = function(p) stats::qpois(p, mu)),
+    "negative binomial loss" = list(r = function() stats::rnbinom(n, size = par, mu = mu), var = mu + mu^2 / par,
+                                    q = function(p) stats::qnbinom(p, size = par, mu = mu)),
+    "bernoulli loss" = list(r = function() stats::rbinom(n, 1, mu), var = mu * (1 - mu), q = function(p) stats::qbinom(p, 1, mu)),
+    "binomial loss" = list(r = function() stats::rbinom(n, size, mu) / size, var = mu * (1 - mu) / size,
+                           q = function(p) stats::qbinom(p, size, mu) / size))
+  if(inherits(loss, "binomial loss") && length(size) != nrow(mu)) stop("For the binomial loss, give the number of trials of every row of newdata in 'size'.", call. = FALSE)
+  list(r = function() as_mu(d$r()), var = as_mu(d$var), q = function(p) as_mu(d$q(p)))
+}
+
+assert_likelihood = function(loss) {
+  if(!inherits(loss, c("gaussian loss", "poisson loss", "negative binomial loss", "bernoulli loss", "binomial loss")))
+    stop("This requires a loss that corresponds to a likelihood (gaussian, poisson, nbinom, bernoulli or binomial).", call. = FALSE)
+}
+
+replicate_converged = function(models) vapply(models, function(m) isTRUE(m$successfull == 1), logical(1))
+
+# after fitting or continuing a bootstrap: TRUE only if every replicate converged, and say how many did not
+bootstrap_status = function(models) {
+  ok = replicate_converged(models)
+  if(!all(ok)) warning(paste0(sum(!ok), " of ", length(ok), " bootstrap models did not converge (loss NA or training cancelled). ",
+                              "predict(), summary() and the xAI functions use the converged ones only."), call. = FALSE)
+  all(ok)
+}
+
+# dropping diverged replicates is not random, so the warning says the uncertainty is conditional on convergence (#145)
+converged_models = function(object, min = 1L) {
+  ok = replicate_converged(object$models)
+  if(sum(ok) < min) stop(paste0(sum(ok), " of ", length(ok), " bootstrap models converged, at least ", min, " needed."), call. = FALSE)
+  if(!all(ok)) warning(paste0("Based on ", sum(ok), " of ", length(ok), " bootstrap models, the others did not converge (loss NA or training cancelled). ",
+                              "Standard errors and p-values are conditional on convergence."), call. = FALSE)
+  stats::setNames(lapply(object$models, replicate_data), paste0("replicate_", seq_along(ok)))[ok]
+}
+
+# a replicate keeps only its row indices and an environment with the data, which all replicates share and saveRDS() writes once
+slim_replicate = function(m, indices, source) {
+  m$data = m$data[setdiff(names(m$data), c("X", "Y", "data", "Z", "weights", "original"))]
+  m$data$indices = indices
+  m$data$source = source
+  m$call[[1]] = quote(dnn)
+  m$call$data = quote(data[indices, ])
+  if(!is.null(m$call$weights)) m$call$weights = quote(weights[indices, , drop = FALSE])
+  m
+}
+
+data_source = function(data) list2env(list(data = data[c("data", "X", "Y", "Z", "weights")]), parent = emptyenv())
+
+replicate_data = function(m) {
+  if(is.null(m$data$source) || !is.null(m$data$X)) return(m)
+  i = m$data$indices
+  d = m$data$source$data
+  m$data$X = d$X[i, , drop = FALSE]
+  m$data$Y = d$Y[i, , drop = FALSE]
+  m$data$data = d$data[i, , drop = FALSE]
+  if(!is.null(d$Z)) m$data$Z = d$Z[i, , drop = FALSE]
+  if(!is.null(d$weights)) m$data$weights = d$weights[i, , drop = FALSE]
+  m$data$original = d[c("data", "X", "Y", "Z")]
+  m
+}
+
+# classed, so that tuning and bootstrapping can muffle it and report a count instead
+loss_na_warning = function(model, inputs, y) {
+  tabular = function(t) inherits(t, "torch_tensor") && t$dim() == 2 && t$is_floating_point()
+  x = Find(tabular, inputs)
+  scale_of = function(t, nm, prefix) {
+    if(!tabular(t)) return(NULL)
+    m = as.matrix(t$cpu())
+    stats::setNames(pmax(apply(m, 2, stats::sd), abs(colMeans(m))), if(length(nm) == ncol(m)) nm else paste0(prefix, seq_len(ncol(m))))
+  }
+  s = sort(c(scale_of(x, colnames(model$data$X), "predictor "), scale_of(y, model$loss$responses, "response ")), decreasing = TRUE)
+  s = s[is.finite(s)][seq_len(min(3, sum(is.finite(s))))]
+  diagnosis = if(length(s)) paste0(" Largest sd or |mean| in the last batch: ", paste0(names(s), " (", signif(s, 3), ")", collapse = ", "), ".") else ""
+  msg = paste0("Loss is NA or infinite, training stopped. Likely causes are numeric predictors or a response on a large scale (cito does not scale them, see ?scale) ",
+               "or a learning rate too high for the optimizer (lr = ", model$training_properties$lr, ").", diagnosis,
+               " See vignette('B-Training_neural_networks') for help.")
+  structure(class = c("cito_loss_na", "warning", "condition"), list(message = msg, call = NULL))
+}
+
+# the scheduler's state_dict() keeps lr_lambda functions, which have no place in a saved model
+scheduler_state = function(scheduler) {
+  if(is.null(scheduler)) return(NULL)
+  state = scheduler$state_dict()
+  state[!vapply(state, function(x) is.function(x) || (is.list(x) && any(vapply(x, is.function, logical(1)))), logical(1))]
+}
+
+# NULL when the stored optimizer state can be resumed, otherwise the reason why not
+optimizer_state_problem = function(model, parameters, previous_ok, epochs) {
+  state = model$optimizer_state
+  if(is.null(state)) return("the model stores no optimizer state (fitted with cito <= 1.2)")
+  if(!previous_ok) return("the previous training did not converge")
+  if(!identical(state$config, model$training_properties[c("optimizer", "lr", "lr_scheduler")], ignore.environment = TRUE)) return("'lr', 'optimizer' or 'lr_scheduler' was changed")
+  if(!identical(state$shapes, lapply(parameters, dim))) return("the parameters of the model changed")
+  s = state$scheduler
+  if(!is.null(s$total_steps) && s$total_steps - s$last_epoch < epochs) return("the one-cycle schedule has fewer steps left than epochs")
+  NULL
+}
+
+# check_model() only rebuilds dead pointers, so continue_training() would otherwise train the caller's modules (#146)
+own_modules = function(model) {
+  model$net = model$net$clone(deep = TRUE)
+  model$loss = model$loss$clone(deep = TRUE)
+  model
+}
+
 # check if model is loaded and if current parameters are the desired ones
 check_model <- function(object) {
 
@@ -1168,6 +1289,7 @@ check_model <- function(object) {
   }
 
   if(!inherits(object, c("citodnn", "citocnn", "citommn"))) stop("model not of class citodnn, citocnn or citommn")
+  object = replicate_data(object)
 
   pointer_check_net <- tryCatch(object$net$state_dict(), error = function(e) e)
   pointer_check_loss <- tryCatch(object$loss$state_dict(), error = function(e) e)
@@ -1178,7 +1300,9 @@ check_model <- function(object) {
     object$loaded_model_epoch <- "none"
   }
 
-  if(object$loaded_model_epoch != object$use_model_epoch) {
+  # the net is shared between copies of the model object, so the loaded epoch is recorded on the net itself
+  loaded = if(is.null(object$net$cito_loaded_epoch)) object$loaded_model_epoch else object$net$cito_loaded_epoch
+  if(loaded != object$use_model_epoch) {
 
     if(object$use_model_epoch == "best") {
       object$net$load_state_dict(torch::torch_load(object$best_epoch_net_state_dict))
@@ -1191,6 +1315,7 @@ check_model <- function(object) {
     }
 
     object$loaded_model_epoch <- object$use_model_epoch
+    object$net$cito_loaded_epoch = object$use_model_epoch
   }
 
   object$net$eval()
@@ -1372,7 +1497,9 @@ get_X_Y = function(formula, X, Y, data) {
         if(is.null(colnames(Y))) colnames(Y) <- "Y"
         formula <- stats::formula(paste0(colnames(Y), " ~ ."))
       } else {
-        if(is.null(colnames(Y))) colnames(Y) <- paste0("Y", 1:ncol(Y))
+        # cbind(s, size - s) leaves the second column without a name
+        blank = if(is.null(colnames(Y))) rep(TRUE, ncol(Y)) else colnames(Y) == ""
+        colnames(Y)[blank] = paste0("Y", which(blank))
         formula <- stats::formula(paste0("cbind(", paste(colnames(Y), collapse=","), ") ~ ."))
       }
       data <- cbind(data.frame(Y), data.frame(X))
@@ -1385,9 +1512,8 @@ get_X_Y = function(formula, X, Y, data) {
 
     Specials = NULL
   } else if(!is.null(formula)) {
-    if(!is.null(data)) {
-      data <- data.frame(data)
-    }
+    # without data, the variables come from the formula's environment, as in lm(); everything downstream needs a data frame (#69)
+    data <- if(is.null(data)) stats::get_all_vars(formula) else data.frame(data)
     old_formula = formula
     fe = split_fe(formula)
     formula = fe$formula

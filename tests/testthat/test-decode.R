@@ -23,6 +23,8 @@ make_fixtures = function(dir) {
   # JPEG of noise at low quality amplifies the differences between libjpeg versions; photos are smooth
   smooth = array(outer(seq(0, 1, length.out = 24), seq(0, 1, length.out = 20)), c(24, 20, 3))
   smooth[, , 2] = t(apply(smooth[, , 2], 1, rev))
+  # channel 3 differs from channel 1 by 0.25 on average, so a red/blue swap exceeds the JPEG tolerance (#133)
+  smooth[, , 3] = smooth[24:1, , 1]
   writeables = list(
     "rgb.jpg"       = function(f) jpeg::writeJPEG(smooth, f, quality = 0.9),
     "grey.jpg"      = function(f) jpeg::writeJPEG(smooth[, , 1], f, quality = 0.9),
@@ -128,6 +130,7 @@ testthat::test_that("the decoder reports per-file errors and refuses layouts it 
 })
 
 testthat::test_that("cnn() reads a folder whichever decoder is used", {
+  testthat::skip_on_cran()
   skip_if_no_torch()
   dir = file.path(tempdir(), "cito-decode-cnn")
   dir.create(dir, showWarnings = FALSE)

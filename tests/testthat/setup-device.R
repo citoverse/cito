@@ -17,3 +17,9 @@ local({
   }
   message("cito tests: default device set to ", dev)
 })
+
+# CRAN allows two cores per check, and the CI runners have no more
+if(requireNamespace("torch", quietly = TRUE) && torch::torch_is_installed()) torch::torch_set_num_threads(2L)
+
+# plot() methods in the S3 smoke tests would otherwise write Rplots.pdf into tests/testthat
+grDevices::pdf(NULL)

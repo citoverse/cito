@@ -84,8 +84,8 @@ m = dnn(setosa ~ Sepal.Length + Sepal.Width, data = iris2,
 ## Output of the last hidden layer instead of the predictions
 dim(predict(m, return_embeddings = TRUE))
 
-## Blocked bootstrap: resample whole groups instead of rows
-m = dnn(Sepal.Length ~ Petal.Length + Petal.Width, data = iris, epochs = 20L,
+## Blocked bootstrap: resample whole groups instead of rows (scaled data, cito does not scale)
+m = dnn(Sepal.Length ~ Petal.Length + Petal.Width, data = data.frame(scale(iris[, 1:4])), epochs = 20L,
         bootstrap = 5L, bootstrap_blocking_variable = iris$Species, verbose = FALSE)
 
 ## Hooks are evaluated after every epoch inside the training loop, where

@@ -144,6 +144,7 @@ PDP.citodnnBootstrap <- function(model,
   }
 
 
+  model$models <- converged_models(model, min = 2L)
   data <- if(is.null(data)) model$data$data else prepare_newdata(model, data)
 
   if(is.null(variable)) variable <- get_var_names(model$models[[1]]$training_properties$formula, data[1,])
@@ -260,6 +261,9 @@ getPDP = function(model, data, K, v, ice = FALSE, resolution.ice,  perm_data , l
 
   device = model$net$parameters[[1]]$device
   dtype = model$net$parameters[[1]]$dtype
+  # a model with e() takes the embedding codes as second input (#139)
+  Z = if(isTRUE(model$net$has_embeddings)) torch::torch_tensor(embedding_codes(model, data), dtype = torch::torch_long(), device = device)
+  net = function(x) if(is.null(Z)) model$net(x) else model$net(x, Z)
 
   return(
     lapply(1:model$model_properties$output, function(n_output) {
@@ -269,7 +273,7 @@ getPDP = function(model, data, K, v, ice = FALSE, resolution.ice,  perm_data , l
           x = data[,v],
           y = sapply(seq_len(nrow(data)),function(i){
             perm_data[,v]<- perm_data[i,v]
-            return(as.numeric(mean(link(model$net(torch::torch_tensor(perm_data,
+            return(as.numeric(mean(link(net(torch::torch_tensor(perm_data,
                                                                       device = device,
                                                                       dtype = dtype))   )[,n_output,drop=FALSE] ))  )
           })
@@ -292,7 +296,7 @@ getPDP = function(model, data, K, v, ice = FALSE, resolution.ice,  perm_data , l
           df_ice <- lapply(seq_len(length(instances)), function(i){
             perm_dat<-stats::model.matrix(model$training_properties$formula, data)[, -1, drop=FALSE]
             perm_dat[,v] <- instances[i]
-            return(cbind(instances[i] ,as.numeric(link(model$net(torch::torch_tensor(perm_dat,
+            return(cbind(instances[i] ,as.numeric(link(net(torch::torch_tensor(perm_dat,
                                                                                      device = device,
                                                                                      dtype = dtype)))[,n_output,drop=FALSE] ), 1:nrow(perm_dat) ))
           })
@@ -494,7 +498,7 @@ ALE.citodnnBootstrap <- function(model,
   }
 
   ALE_type <- match.arg(ALE_type)
-  # parabar::configure_bar(ALE_type = "modern", format = "[:bar] :percent :eta", width = getOption("width")/2)
+  model$models <- converged_models(model, min = 2L)
   ci <- NULL
   new_data <- data
 
@@ -520,7 +524,8 @@ ALE.citodnnBootstrap <- function(model,
       }
       ce = NULL
       if(analytical) {
-        ce = get_ce_for(model_indv, data = new_data)
+        # the effects stored on a replicate refer to its resampled rows, not to data
+        ce = get_ce_for(model_indv, data = if(is.null(new_data)) model$data$data else new_data)
         predictions = stats::predict(model_indv, data[ce$row_indices,,drop=FALSE], type = type,...)
       }
       p_ret <- sapply (variable,function(v){
@@ -561,7 +566,7 @@ ALE.citodnnBootstrap <- function(model,
       }
       ce = NULL
       if(analytical) {
-        ce = get_ce_for(model_indv, data = new_data)
+        ce = get_ce_for(model_indv, data = if(is.null(new_data)) model$data$data else new_data)
         predictions = stats::predict(model_indv, data[ce$row_indices,,drop=FALSE], type = type,...)
       }
       p_ret <- sapply (variable,function(v){
@@ -903,7 +908,9 @@ get_importance<- function(model,
 
   if(importance == "permutation") {
 
+  weights = if(isTRUE(model$training_properties$has_weights)) model$data$weights else NULL
   if(out_of_bag) {
+    if(!is.null(weights)) stop("Out-of-bag importance is not available for models fitted with weights: a bootstrap replicate stores the weights of its own sample only.", call. = FALSE)
     model$data$data = model$data$original$data[-model$data$indices,]
     model$data$X = model$data$original$X[-model$data$indices,]
     if(is.matrix(model$data$Y)) model$data$Y = model$data$original$Y[-model$data$indices,,drop=FALSE]
@@ -912,60 +919,35 @@ get_importance<- function(model,
 
   if(is.null(n_permute)) n_permute <- ceiling(sqrt(nrow(model$data$data))*3)
 
-
-
-
-  # if(!inherits(loss, c("cross-entropy loss", "mean squared error loss", "mean absolute error loss"))) {
-  #   return(NULL)
-  # }
-
-
     true = model$data$Y
-
     if(softmax) true = torch::torch_tensor(true, dtype = torch::torch_long())$squeeze(2)
     else true = torch::torch_tensor(true, dtype = torch::torch_float32())
 
-
-    out = NULL
-
-    for(n_prediction in 1:n_outputs) {
-
-      if(n_outputs > 1) true_tmp = true[,n_prediction,drop=FALSE]
-      else true_tmp = true
-
-      if(!softmax) org_err <- as.numeric(loss( pred = torch::torch_tensor(stats::predict(model,model$data$data, type = "link", device = device, ...)[,n_prediction,drop=FALSE]) ,true = true_tmp)$mean())
-      else org_err <- as.numeric(loss( pred = torch::torch_tensor(stats::predict(model,model$data$data, type = "link", device = device, ...)) ,true = true_tmp)$mean())
-
-      importance <- data.frame(variable = get_var_names(model$training_properties$formula, model$data$data[1,]),
-                               importance = c(0))
-
-      for(i in seq_len(nrow(importance))){
-
-        new_err <-c()
-        for(k in seq_len(n_permute)){
-
-          perm_preds <- c()
-
-          perm_data <- model$data$data
-          perm_data[, importance$variable[i]] <- perm_data[sample.int(n = nrow(perm_data),replace = FALSE),importance$variable[i]]
-
-          if(!softmax) perm_preds <- rbind(perm_preds, stats::predict(model, perm_data, type = "link", device = device, ...)[,n_prediction,drop=FALSE])
-          else perm_preds <- rbind(perm_preds, stats::predict(model, perm_data, type = "link", device = device, ...))
-
-          new_err <- append(new_err, as.numeric(loss(pred = torch::torch_tensor(perm_preds),
-                                                     true = true_tmp)$mean() ))
-        }
-
-        importance$importance[i] <- mean(new_err)/org_err
-
-      }
-      colnames(importance)[2] = paste0("importance_", n_prediction)
-      if(n_prediction > 1) importance = importance[,2,drop=FALSE]
-      out[[n_prediction]] = importance
-
+    # scored once on all outputs: each response keeps its loss parameter, softmax losses get one joint score (#136)
+    joint = inherits(loss, c("cross-entropy loss", "multinomial loss", "conditional binomial loss", "multivariate probit loss"))
+    score = function(pred) {
+      pred = torch::torch_tensor(pred)
+      l = if(is.null(weights)) loss(pred = pred, true = true) else loss(pred = pred, true = true, weights = torch::torch_tensor(weights, dtype = torch::torch_float32()))
+      l = as.matrix(l)
+      if(joint) mean(l) else colMeans(l)
     }
 
-    return(do.call(cbind, out))
+    org_err = score(stats::predict(model, model$data$data, type = "link", device = device, ...))
+    variables = get_var_names(model$training_properties$formula, model$data$data[1,])
+
+    new_err = sapply(variables, function(v) {
+      errs = sapply(seq_len(n_permute), function(k) {
+        perm_data <- model$data$data
+        perm_data[, v] <- perm_data[sample.int(n = nrow(perm_data),replace = FALSE), v]
+        score(stats::predict(model, perm_data, type = "link", device = device, ...))
+      })
+      if(is.matrix(errs)) rowMeans(errs) else mean(errs)
+    })
+    new_err = matrix(new_err, ncol = length(variables))
+
+    out = data.frame(variable = variables)
+    for(j in seq_along(org_err)) out[[paste0("importance_", j)]] = new_err[j, ]/org_err[j]
+    return(out)
 
   } else if(importance == "ale") {
 
@@ -1288,29 +1270,24 @@ conditionalEffects.citodnn =  function(object,
 #' @export
 conditionalEffects.citodnnBootstrap = function(object, method = c("analytical", "finite"), subsample = FALSE, interactions=FALSE, epsilon = 0.1, device = c("cpu", "cuda", "mps"), indices = NULL, data = NULL, batchsize = NULL, type = "response", return_vars = FALSE, ...) {
 
-  if(is.null(object$conditional_effects)) {
+  models = converged_models(object, min = 2L)
+  pb = progress::progress_bar$new(total = length(models), format = "[:bar] :percent :eta", width = round(getOption("width")/2))
+  results_boot = list()
 
-    pb = progress::progress_bar$new(total = length(object$models), format = "[:bar] :percent :eta", width = round(getOption("width")/2))
-    results_boot = list()
-
-    for(b in 1:length(object$models)) {
-      model_indv = object$models[[b]]
-      condEffs = conditionalEffects(model_indv, interactions=interactions, epsilon = 0.1, device = c("cpu", "cuda", "mps"), indices = indices, data = data, type = type,...)
-      pb$tick()
-      results_boot[[b]] = condEffs
-    }
-    out = list()
-
-    out$mean = lapply(1:length(results_boot[[1]]), function(i) apply(abind::abind(lapply(results_boot, function(r) r[[i]]$mean), along = 0L), 2:3, mean))
-    out$se = lapply(1:length(results_boot[[1]]), function(i) apply(abind::abind(lapply(results_boot, function(r) r[[i]]$mean), along = 0L), 2:3, stats::sd))
-    out$abs = lapply(1:length(results_boot[[1]]), function(i) apply(abind::abind(lapply(results_boot, function(r) r[[i]]$abs), along = 0L), 2:3, mean))
-    out$abs_se = lapply(1:length(results_boot[[1]]), function(i) apply(abind::abind(lapply(results_boot, function(r) r[[i]]$abs), along = 0L), 2:3, stats::sd))
-    out$sd = lapply(1:length(results_boot[[1]]), function(i) apply(abind::abind(lapply(results_boot, function(r) r[[i]]$sd), along = 0L), 2:3, mean))
-    out$sd_se = lapply(1:length(results_boot[[1]]), function(i) apply(abind::abind(lapply(results_boot, function(r) r[[i]]$sd), along = 0L), 2:3, stats::sd))
-    class(out) = "conditionalEffectsBootstrap"
-  } else {
-
+  for(b in seq_along(models)) {
+    results_boot[[b]] = conditionalEffects(models[[b]], method = method, subsample = subsample, interactions = interactions, epsilon = epsilon,
+                                           device = device, indices = indices, data = data, batchsize = batchsize, type = type, ...)
+    pb$tick()
   }
+  out = list()
+
+  out$mean = lapply(1:length(results_boot[[1]]), function(i) apply(abind::abind(lapply(results_boot, function(r) r[[i]]$mean), along = 0L), 2:3, mean))
+  out$se = lapply(1:length(results_boot[[1]]), function(i) apply(abind::abind(lapply(results_boot, function(r) r[[i]]$mean), along = 0L), 2:3, stats::sd))
+  out$abs = lapply(1:length(results_boot[[1]]), function(i) apply(abind::abind(lapply(results_boot, function(r) r[[i]]$abs), along = 0L), 2:3, mean))
+  out$abs_se = lapply(1:length(results_boot[[1]]), function(i) apply(abind::abind(lapply(results_boot, function(r) r[[i]]$abs), along = 0L), 2:3, stats::sd))
+  out$sd = lapply(1:length(results_boot[[1]]), function(i) apply(abind::abind(lapply(results_boot, function(r) r[[i]]$sd), along = 0L), 2:3, mean))
+  out$sd_se = lapply(1:length(results_boot[[1]]), function(i) apply(abind::abind(lapply(results_boot, function(r) r[[i]]$sd), along = 0L), 2:3, stats::sd))
+  class(out) = "conditionalEffectsBootstrap"
   return(out)
 }
 

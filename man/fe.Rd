@@ -9,7 +9,7 @@ fe(lambda = 0, alpha = 1)
 \arguments{
 \item{lambda}{regularization strength on the fixed effects (not tunable with \code{tune()})}
 
-\item{alpha}{mix between L1 (\code{alpha = 0}) and L2 (\code{alpha = 1}) regularization}
+\item{alpha}{mix between L1 (\code{alpha = 0}) and squared L2 (\code{alpha = 1}) regularization, see the Regularization section of \code{\link{dnn}}}
 }
 \value{
 A list with \code{lambda} and \code{alpha}; it is only meaningful inside the formula of \code{\link{dnn}}.

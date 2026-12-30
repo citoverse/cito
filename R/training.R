@@ -1,32 +1,52 @@
-train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_new = FALSE, init_optimizer=TRUE){
+train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_new = FALSE, init_optimizer=TRUE, resume = FALSE){
   model$net$to(device = device)
   model$loss$to(device = device)
   model$net$train(TRUE)
   model$loss$train(TRUE)
+  previous_ok = !identical(model$successfull, 0)
   model$successfull = 1
   model$use_model_epoch <- "last"
   model$loaded_model_epoch <- "last"
+  model$net$cito_loaded_epoch = "last"
 
   has_weights = model$training_properties$has_weights
 
   hooks = model$training_properties$hooks
   model$hooks_result = list()
 
-  ### Optimizer ###
-  #if(init_optimizer) {
-  # always reinitiliaze optimizer, otherwise tensors will be disconnected from optimizer because of device mvs. (see below)
-    optimizer <- get_optimizer(optimizer = model$training_properties$optimizer,
-                               parameters = c(model$net$parameters, model$loss$parameters),
-                               lr = model$training_properties$lr)
-  #} else {
-    #optimizer = model$optimizer # TODO check that optimizer exists
-  #}
-  ### LR Scheduler ###
+  # built on the target device and then loaded: an optimizer kept across a device move holds disconnected tensors
+  net_parameters = model$net$parameters
+  parameters = c(net_parameters, model$loss$parameters)
+  optimizer <- get_optimizer(optimizer = model$training_properties$optimizer,
+                             parameters = parameters,
+                             lr = model$training_properties$lr)
   scheduler <- NULL
   if(!is.null(model$training_properties$lr_scheduler)){
     scheduler <- get_lr_scheduler(lr_scheduler = model$training_properties$lr_scheduler, optimizer = optimizer)
   }
+  if(!init_optimizer) {
+    problem = optimizer_state_problem(model, parameters, previous_ok, epochs)
+    if(is.null(problem)) {
+      optimizer$load_state_dict(torch::torch_load(model$optimizer_state$optimizer, device = device))
+      if(!is.null(scheduler)) scheduler$load_state_dict(model$optimizer_state$scheduler)
+    } else {
+      message(paste0("Optimizer and learning rate scheduler are re-initialized: ", problem, "."))
+    }
+  }
 
+  best_train_loss = Inf
+  best_val_loss = Inf
+  counter = 0
+  # continuing on the same data: early stopping and the best epoch carry on from the previous training
+  if(resume && !is.null(model$losses)) {
+    done = model$losses[!is.na(model$losses$train_l), , drop = FALSE]
+    previous = if(is.null(valid_dl)) done$train_l else done$valid_l
+    if(any(is.finite(previous))) {
+      best = which.min(previous)
+      if(is.null(valid_dl)) best_train_loss = previous[best] else best_val_loss = previous[best]
+      counter = nrow(done) - best + 1
+    }
+  }
 
   if(is.null(model$losses)){
     model$losses <- data.frame(epoch=c(1:epochs),train_l=NA,valid_l= NA)
@@ -35,11 +55,7 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
                           data.frame(epoch=c((max(model$losses$epoch)+1):(max(model$losses$epoch)+epochs)),train_l=NA,valid_l= NA))
   }
 
-  regularize <- model$training_properties$lambda!=0
-
-  best_train_loss = Inf
-  best_val_loss = Inf
-  counter = 0
+  penalty = penalty_groups(model, net_parameters)
 
   for (epoch in min(which(is.na(model$losses$train_l))):(epochs+ min(which(is.na(model$losses$train_l))) - 1)) {
     train_l <- c()
@@ -70,41 +86,18 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
         model$loss(output, target)$mean()
       }
 
-      if(regularize){
-        # the fixed effects have their own lambda and alpha, see fe()
-        regularization_loss <- regularize_weights(parameters = model$net$parameters[!startsWith(names(model$net$parameters), "fe.")],
-                                   alpha = model$training_properties$alpha,
-                                   lambda = model$training_properties$lambda)
-        total_loss = torch::torch_add(loss, regularization_loss)
-
-      } else {
-        total_loss = loss
-      }
-
-      #TODO: Rework regularization of embedding layers. This code atm regularizes embedding layers twice for DNNs.
-      #      In MMNs embeddings layers are regularized only once but with the wrong alpha and lambda values
-      if(!is.null(model$model_properties$embeddings)) {
-        for(i in 1:length(model$model_properties$embeddings$dims)) {
-          if(model$model_properties$embeddings$args[[i]]$lambda > 0) {
-            total_loss = torch::torch_add(total_loss,  regularize_weights(model$net[[paste0("e_", i)]]$parameters,
-                                                                          lambda = model$model_properties$embeddings$args[[i]]$lambda,
-                                                                          alpha = model$model_properties$embeddings$args[[i]]$alpha))
-          }
-        }
-      }
-
-      fe = model$model_properties$fe
-      if(!is.null(fe) && fe$lambda > 0) total_loss = torch::torch_add(total_loss, regularize_weights(model$net$fe$parameters, lambda = fe$lambda, alpha = fe$alpha))
-
-      total_loss$backward()
+      loss$backward()
+      penalty_gradient(penalty, optimizer)
 
       optimizer$step()
+      penalty_prox(penalty, optimizer)
 
       train_l <- c(train_l, loss$item())
     })
 
-    if(is.na(loss$item())) {
-      warning("Loss is NA, training stopped. Please adjust hyperparameters. See vignette('B-Training_neural_networks') for help.", call. = FALSE)
+    # the epoch mean, not the last batch: a NaN or Inf in any batch has already corrupted the weights
+    if(!is.finite(mean(train_l))) {
+      warning(loss_na_warning(model, inputs, target))
       model$successfull = 0
       break
     }
@@ -243,10 +236,15 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
   model$last_epoch_net_state_dict <- torch::torch_serialize(model$net$state_dict())
   model$last_epoch_loss_state_dict <- torch::torch_serialize(model$loss$state_dict())
 
-  model$optimizer = optimizer #TODO: Save Optimizer and LR_scheduler
+  model$optimizer_state = list(optimizer = torch::torch_serialize(optimizer$state_dict()),
+                               scheduler = scheduler_state(scheduler),
+                               shapes = lapply(parameters, dim),
+                               config = model$training_properties[c("optimizer", "lr", "lr_scheduler")])
+  model$optimizer = NULL
 
   model$use_model_epoch <- "last"
   model$loaded_model_epoch <- "last"
+  model$net$cito_loaded_epoch = "last"
 
   model$net$eval()
   model$loss$eval()
@@ -254,24 +252,70 @@ train_model <- function(model,  epochs, device, train_dl, valid_dl=NULL, plot_ne
   return(model)
 }
 
-regularize_weights <- function (parameters, alpha, lambda){
-
-  weight_layers <- names(which(sapply(parameters, function(x) length(dim(x))) > 1))
-
-  regularization = torch::torch_zeros(1L, dtype = parameters[[1]]$dtype, device = parameters[[1]]$device)
-
-  for (i in 1:length(weight_layers)) {
-      l1 <- torch::torch_sum(torch::torch_abs(parameters[[weight_layers[i]]]))
-      l1 <- l1$mul(1-alpha)
-      l2 <- torch::torch_norm(parameters[[weight_layers[i]]],p=2L)
-      l2 <- l2$mul(alpha)
-
-      regularization_tmp <- torch::torch_add(l1,l2)
-      regularization_tmp <- regularization_tmp$mul(lambda)
-      regularization = regularization$add(regularization_tmp)
+# one penalty group for the network and one per e() and fe(); biases, frozen weights and loss parameters are never penalized (#106)
+penalty_groups = function(model, net_parameters) {
+  props = model$model_properties
+  own = embedding_groups(props$embeddings, "")
+  if(inherits(model, "citommn")) for(j in seq_along(props$subModules)) {
+    own = c(own, embedding_groups(props$subModules[[j]]$embeddings, paste0("subModules.", j - 1, ".")))
   }
+  if(!is.null(props$fe)) own = c(own, list(c(list(names = "fe.weight"), props$fe[c("lambda", "alpha")])))
+  network = list(names = setdiff(names(net_parameters), unlist(lapply(own, function(g) g$names))),
+                 lambda = model$training_properties$lambda, alpha = model$training_properties$alpha)
+  groups = lapply(c(list(network), own), function(g) {
+    g$params = Filter(function(p) p$requires_grad && p$dim() > 1, net_parameters[intersect(g$names, names(net_parameters))])
+    g
+  })
+  Filter(function(g) g$lambda > 0 && length(g$params) > 0, groups)
+}
 
-  return(regularization)
+embedding_groups = function(embeddings, prefix) {
+  lapply(seq_along(embeddings$args), function(i) {
+    c(list(names = paste0(prefix, "e_", i, ".weight")), embeddings$args[[i]][c("lambda", "alpha")])
+  })
+}
+
+has_prox = function(optimizer) inherits(optimizer, c("optim_sgd", "optim_adam"))
+
+# L2 enters the gradient (coupled); L1 only where the optimizer has no proximal step (subgradient, no exact zeros)
+penalty_gradient = function(groups, optimizer) {
+  prox = has_prox(optimizer)
+  torch::with_no_grad(for(g in groups) for(p in g$params) {
+    if(torch::is_undefined_tensor(p$grad)) next
+    if(g$alpha > 0) p$grad$add_(p, alpha = 2 * g$lambda * g$alpha)
+    if(!prox && g$alpha < 1) p$grad$add_(p$sign(), alpha = g$lambda * (1 - g$alpha))
+  })
+}
+
+# L1 as soft-thresholding after the step, scaled by the step the optimizer takes per unit of gradient
+penalty_prox = function(groups, optimizer) {
+  if(!has_prox(optimizer)) return(invisible(NULL))
+  h = optimizer$param_groups[[1]]
+  torch::with_no_grad(for(g in groups) for(p in g$params) {
+    if(g$alpha == 1 || torch::is_undefined_tensor(p$grad)) next
+    tau = g$lambda * (1 - g$alpha) * step_multiplier(optimizer, h, p)
+    p$copy_(p$sign() * (p$abs() - tau)$clamp(min = 0))
+  })
+}
+
+step_multiplier = function(optimizer, h, p) {
+  if(inherits(optimizer, "optim_sgd")) {
+    m = h$momentum
+    if(m == 0) return(h$lr)
+    # optim_sgd keeps no step count; its first step copies the gradient into the buffer undampened
+    s = optimizer$state$get(p)
+    s$cito_step = if(is.null(s$cito_step)) 1 else s$cito_step + 1
+    optimizer$state$set(p, s)
+    buf = m^(s$cito_step - 1) + (1 - h$dampening) * (1 - m^(s$cito_step - 1)) / (1 - m)
+    if(isTRUE(h$nesterov)) return(h$lr * (1 + m * buf))
+    return(h$lr * buf)
+  }
+  s = optimizer$state$get(p)
+  v = if(isTRUE(h$amsgrad)) s$max_exp_avg_sq else s$exp_avg_sq
+  # a constant gradient makes exp_avg carry (1 - beta1^t), which cancels the 1/bias_correction1 of the step
+  mult = h$lr / (v$sqrt() / sqrt(1 - h$betas[[2]]^s$step) + h$eps)
+  # without any gradient so far, lr/eps would zero the weight in one step
+  mult$masked_fill(v == 0, h$lr)
 }
 
 
@@ -460,12 +504,13 @@ config_lr_scheduler <- function(type = c("lambda", "multiplicative", "reduce_on_
   out <- list()
   out$lr_scheduler <- type
   class(out) <- "cito_lr_scheduler"
-  mc <- match.call(expand.dots = TRUE)
+  # evaluated values, a symbol from match.call() is not found inside a function or on a tuning worker (#140)
+  mc <- list(..., verbose = verbose)
   if (verbose) cat(paste0("Learning rate Scheduler ",out$lr_scheduler, "\n"))
   if (out$lr_scheduler == "lambda"){
     if("lr_lambda" %in% names(mc)){
       out$lr_lambda <- mc$lr_lambda
-      if (verbose) cat(paste0("lr_lambda: [", out$lr_lambda, "]\n"))
+      if (verbose) cat(paste0("lr_lambda: [", deparse1(out$lr_lambda), "]\n"))
     } else{
       warning("You need to supply lr_lambda to this function")
     }
@@ -477,7 +522,7 @@ config_lr_scheduler <- function(type = c("lambda", "multiplicative", "reduce_on_
   }else if (out$lr_scheduler == "multiplicative"){
     if("lr_lambda" %in% names(mc)){
       out$lr_lambda <- mc$lr_lambda
-      if (verbose) cat(paste0("lr_lambda: [", out$lr_lambda, "]\n"))
+      if (verbose) cat(paste0("lr_lambda: [", deparse1(out$lr_lambda), "]\n"))
     } else{
       warning("You need to supply lr_lambda to this function")
     }
@@ -560,7 +605,7 @@ config_lr_scheduler <- function(type = c("lambda", "multiplicative", "reduce_on_
 
   }
 
-  for(var in names(mc)[2:length(names(mc))]){
+  for(var in names(mc)){
     if(!(var %in%c( "type", "verbose"))){
       if(!(var%in% names(out))){
         warning(paste0(var, " could not be assigned to ", out$lr_scheduler," scheduler \n"))
@@ -578,12 +623,15 @@ get_lr_scheduler<- function(lr_scheduler, optimizer){
     stop( "Please provide a learning rate scheduler config object created by config_lr_scheduler()")
   }
 
-  param_lr_scheduler <- list(optimizer = optimizer)
-  for (i in seq_len(length(names(lr_scheduler)))){
-    if(names(lr_scheduler)[i]!= "lr_scheduler") {
-      param_lr_scheduler <- append(param_lr_scheduler,unlist(unname(lr_scheduler[i])))
-    }
-  }
+  # by name: positionally, one_cycle received last_epoch and final_div_factor swapped
+  args <- lr_scheduler[names(lr_scheduler) != "lr_scheduler"]
+  # values not given in the call are taken from the torch formals and are still unevaluated
+  args <- lapply(args, function(a) {
+    if(is.list(a) && length(a) == 1) a <- a[[1]]
+    if(is.language(a)) a <- eval(a)
+    a
+  })
+  param_lr_scheduler <- c(list(optimizer = optimizer), args)
   scheduler <- switch(tolower(lr_scheduler$lr_scheduler),
                       "step" = do.call(torch::lr_step,param_lr_scheduler),
                       "one_cycle" = do.call(torch::lr_one_cycle,param_lr_scheduler),

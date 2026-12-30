@@ -32,7 +32,8 @@ config_optimizer<- function(type = c("adam", "adadelta", "adagrad", "rmsprop", "
   out <- list()
   out$optim <- type
   class(out) <- "cito_optim"
-  mc <- match.call(expand.dots = TRUE)
+  # evaluated values, a symbol from match.call() is not found inside a function or on a tuning worker (#140)
+  mc <- list(...)
   if("lr" %in% names(mc)){
     if(verbose) cat("learning rate set here will overwrite lr you give to dnn() \n")
     checkmate::qassert(mc$lr,"R1[0,)")
@@ -128,7 +129,7 @@ config_optimizer<- function(type = c("adam", "adadelta", "adagrad", "rmsprop", "
 
   }
 
-  for(var in names(mc)[2:length(names(mc))]){
+  for(var in names(mc)){
     if(!(var %in%c( "type", "verbose"))){
       if(!(var %in% names(out))){
         warning(paste0(var, " could not be assigned for ", out$optim," optimizer \n"))

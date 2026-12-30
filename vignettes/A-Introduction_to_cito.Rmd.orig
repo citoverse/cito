@@ -318,10 +318,10 @@ Note: The default activation function should be adequate for most tasks. We don'
 
 #### Elastic net regularization
 
-If elastic net is used, 'cito' will produce a sparse, generalized neural network. The L1/L2 loss can be controlled with the arguments alpha and lambda.
+If elastic net is used, 'cito' will produce a sparse, generalized neural network. The L1/L2 loss can be controlled with the arguments alpha and lambda; the L2 part is the squared norm (ridge).
 
 $$
- loss = \lambda * [ (1 - \alpha) * |weights| + \alpha ||weights||_2 ]
+ loss = \lambda * [ (1 - \alpha) * ||weights||_1 + \alpha ||weights||_2^2 ]
 $$
 
 ```{r alpha, results ="hide",fig.show='hide',eval=TRUE }

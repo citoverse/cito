@@ -67,9 +67,9 @@ dnn(
 
 \item{lr_scheduler}{learning rate scheduler created with \code{\link{config_lr_scheduler}}}
 
-\item{alpha}{add L1/L2 regularization to training  \eqn{(1 - \alpha) * |weights| + \alpha ||weights||_2} will get added for each layer (the L2 part is the Euclidean norm, not its square). Must be between 0 and 1}
+\item{alpha}{mix of the elastic-net penalty between L1 (\code{alpha = 0}) and squared L2 (\code{alpha = 1}): \eqn{\lambda((1 - \alpha)\|W\|_1 + \alpha\|W\|_2^2)} for each weight matrix W. Must be between 0 and 1. See the Regularization section}
 
-\item{lambda}{strength of regularization: lambda penalty, \eqn{\lambda * (L1 + L2)} (see alpha)}
+\item{lambda}{strength of the elastic-net penalty on the weights of the network (not the biases, embeddings or fixed effects), see alpha}
 
 \item{validation}{percentage of data set that should be taken as validation set (chosen randomly). Alternatively, a vector containing the indices of the validation samples can be provided.}
 
@@ -227,6 +227,14 @@ Overfitting means that the model fits the training data well, but generalizes po
 
 \section{Regularization}{
 Elastic Net regularization combines the strengths of L1 (Lasso) and L2 (Ridge) regularization. It introduces a penalty term that encourages sparse weight values while maintaining overall weight shrinkage. By controlling the sparsity of the learned model, Elastic Net regularization helps avoid overfitting while allowing for meaningful feature selection. We advise using elastic net (e.g. lambda = 0.001 and alpha = 0.2).
+
+The penalty \eqn{\lambda((1 - \alpha)\|W\|_1 + \alpha\|W\|_2^2)} is applied in the optimizer step, not added to the loss (the
+reported training loss is the data loss). The L2 part enters the gradient as \eqn{2\lambda\alpha W}. The L1 part is a proximal
+(soft-thresholding) step after each optimizer step, so weights become exactly zero; the threshold is \eqn{\lambda(1 - \alpha)} times the step the optimizer takes per unit of gradient
+(\code{lr} for \code{"sgd"}, \code{lr/(1 - momentum)} with momentum, the per-weight step of Adam for \code{"adam"}). For \code{"adadelta"}, \code{"adagrad"}, \code{"rmsprop"}, \code{"rprop"}, and
+\code{"ignite_adam"} the L1 part enters the gradient as a subgradient and gives no exact zeros. Biases and weights that are not trained (\code{e(train = FALSE)}, frozen
+transfer-learning layers) are never penalized; embeddings and fixed effects are penalized only by their own \code{e(lambda, alpha)} and \code{fe(lambda, alpha)}.
+A \code{weight_decay} set in \code{\link{config_optimizer}} is applied by torch on top of \code{lambda}. Before cito 1.3 the L2 part was the Euclidean norm of each weight matrix, not its square, and the embeddings in \code{dnn()} were penalized by \code{lambda} as well.
 
 Dropout regularization helps prevent overfitting by randomly disabling a portion of neurons during training. This technique encourages the network to learn more robust and generalized representations, as it prevents individual neurons from relying too heavily on specific input patterns. Dropout has been widely adopted as a simple yet effective regularization method in deep learning.
 

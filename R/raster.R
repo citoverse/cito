@@ -57,7 +57,7 @@
 #' -co BLOCKYSIZE=128 -co COMPRESS=DEFLATE -co PREDICTOR=2 -co BIGTIFF=IF_SAFER x.tif x_tiled.tif}.
 #' The values are unchanged; only their arrangement in the file differs. Only the first image of the file
 #' is read (no overviews).
-#' The number of reader threads is \code{num_threads} of \code{\link{cnn}}; \code{\link{mmn}} uses 4.
+#' The number of reader threads is \code{num_threads} of \code{\link{cnn}} or \code{\link{mmn}}. On Windows, \code{\link{raster_close}} releases the file.
 #'
 #' Missing pixels are those outside the raster, \code{NaN}, and pixels equal to the NoData value of
 #' the GDAL_NODATA tag. Masks, alpha bands (read as an ordinary band), and scale and offset metadata
@@ -257,8 +257,14 @@ raster_reader = function(x, nthreads) {
   raster_readers[[key]]$reader
 }
 
-# Drops all but the `keep` most recently opened cached readers of this process (of `path` only, if given).
-# A loader that still holds a reader keeps it alive until the loader is collected.
+#' Close the cached raster readers
+#'
+#' Inputs from \code{\link{raster_patches}} keep their GeoTIFF open in a cached reader, so that a batch does not reopen the file. On Windows an open file cannot be overwritten or deleted; \code{raster_close()} releases it. A data loader that still holds a reader keeps it open until the loader is garbage collected.
+#'
+#' @param path path of the GeoTIFF whose readers are closed. NULL closes the readers of all rasters
+#' @param keep number of most recently opened readers that stay open
+#' @return the number of closed readers, invisibly
+#' @export
 raster_close = function(path = NULL, keep = 0L) {
   entries = mget(ls(raster_readers), envir = raster_readers)
   mine = vapply(entries, function(e) e$pid == Sys.getpid() && (is.null(path) || e$path == normalizePath(path)), logical(1))
@@ -308,3 +314,14 @@ order_sampler = torch::sampler(
   },
   .iter = function() self$.iter_batch(1L)
 )
+
+
+#' Image decoders available in this installation
+#'
+#' cito decodes JPEG, PNG and TIFF images in compiled code when it was installed with libjpeg, libpng and libtiff. Without them, folder inputs fall back to slower R readers, and \code{\link{raster_patches}} is not available (it needs libtiff).
+#'
+#' @usage cito_decoder_available()
+#' @return a named logical vector with the elements jpeg, png and tiff
+#' @name cito_decoder_available
+#' @export cito_decoder_available
+NULL

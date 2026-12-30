@@ -6,23 +6,25 @@ df <- data.frame(Y = rnorm(60), X1 = rnorm(60), X2 = rnorm(60))
 
 testthat::test_that("X/Y interface", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   X <- as.matrix(df[, c("X1", "X2")])
 
   # single response
   m <- dnn(X = X, Y = df$Y, epochs = 2L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
   testthat::expect_equal(nrow(predict(m)), nrow(df))
   testthat::expect_equal(nrow(predict(m, newdata = X[1:10, ])), 10L)
 
   # multiple responses get default names
   Y2 <- cbind(df$Y, rnorm(60))
   m <- dnn(X = X, Y = Y2, epochs = 2L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
   testthat::expect_equal(ncol(predict(m)), 2L)
 
   # data.frame response
   m <- dnn(X = X, Y = data.frame(a = df$Y), epochs = 2L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
   testthat::expect_equal(ncol(predict(m)), 1L)
 
   testthat::expect_error(dnn(epochs = 2L, verbose = FALSE, plot = FALSE), "Either formula")
@@ -31,24 +33,24 @@ testthat::test_that("X/Y interface", {
 
 testthat::test_that("responses supplied as data.frame or with unused factor levels", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   # data.frame targets for the regression-style likelihoods
   testthat::expect_error({.n <- dnn(X = as.matrix(df[, c("X1", "X2")]),
                                     Y = data.frame(a = rnorm(60), b = rnorm(60)),
                                     loss = "mse", epochs = 2L, verbose = FALSE, plot = FALSE)}, NA)
+  expect_fitted(.n)
 
   # a factor with an unused level is reported
   d2 <- data.frame(X = rnorm(60), Y = factor(rep(c("a", "b"), 30), levels = c("a", "b", "c")))
   testthat::expect_warning({.n <- dnn(Y ~ X, data = d2, loss = "cross-entropy", epochs = 2L,
-                                      verbose = FALSE, plot = FALSE)})
+                                      verbose = FALSE, plot = FALSE)}, "levels with zero occurrences")
+  expect_fitted(.n)
 })
 
 
 testthat::test_that("mmn formula validation", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   n <- 40
@@ -71,7 +73,6 @@ testthat::test_that("mmn formula validation", {
 
 testthat::test_that("architecture printing without shapes", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   arch <- create_architecture(conv(3), maxPool(), avgPool(), linear(5))
@@ -82,7 +83,6 @@ testthat::test_that("architecture printing without shapes", {
 
 testthat::test_that("cnn with a custom module", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
   skip_if_no_torch()
 
   n <- 40
@@ -92,6 +92,7 @@ testthat::test_that("cnn with a custom module", {
 
   m <- cnn(shapes$data, shapes$labels, custom = custom, loss = "cross-entropy",
            epochs = 2L, verbose = FALSE, plot = FALSE)
+  expect_fitted(m)
   testthat::expect_equal(nrow(predict(m)), n)
   testthat::expect_error({.n <- plot(m)}, NA)   # custom architectures cannot be drawn
   testthat::expect_error(cnn(shapes$data, shapes$labels, architecture = create_architecture(linear(5)),
@@ -102,7 +103,7 @@ testthat::test_that("cnn with a custom module", {
 
 testthat::test_that("parallel bootstrapping", {
   testthat::skip_on_cran()
-  testthat::skip_on_ci()
+  skip_if_not_extended()
   skip_if_no_torch()
   skip_if_not_installed_version()
 
@@ -110,6 +111,7 @@ testthat::test_that("parallel bootstrapping", {
     m <- dnn(Y ~ X1 + X2, data = df, epochs = 2L, bootstrap = 2L, bootstrap_parallel = 2L,
              verbose = FALSE, plot = FALSE)
   }, NA)
+  expect_fitted(m)
   testthat::expect_equal(length(m$models), 2L)
   testthat::expect_equal(nrow(predict(m)), nrow(df))
 })

@@ -52,9 +52,9 @@ cnn(
 
 \item{lr_scheduler}{Learning rate scheduler. See \code{\link{config_lr_scheduler}} for creating a learning rate scheduler. Default is NULL.}
 
-\item{alpha}{Alpha value for L1/L2 regularization. Default is 0.5.}
+\item{alpha}{mix of the elastic-net penalty between L1 (\code{alpha = 0}) and squared L2 (\code{alpha = 1}), applied in the optimizer step, see the Regularization section of \code{\link{dnn}}. Default is 0.5.}
 
-\item{lambda}{Lambda value for L1/L2 regularization. Default is 0.0.}
+\item{lambda}{strength of the elastic-net penalty on the trainable weights (not the biases). Default is 0.0.}
 
 \item{validation}{Proportion of the data to be used for validation. Alternatively, a vector containing the indices of the validation samples can be provided. Default is 0.0.}
 

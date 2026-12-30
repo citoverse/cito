@@ -12,6 +12,8 @@
   device = NULL,
   batchsize = NULL,
   return_embeddings = FALSE,
+  interval = c("none", "confidence", "prediction"),
+  level = 0.95,
   ...
 )
 
@@ -22,6 +24,9 @@
   device = NULL,
   batchsize = NULL,
   reduce = c("mean", "median", "none"),
+  interval = c("none", "confidence", "prediction"),
+  level = 0.95,
+  nsim = NULL,
   ...
 )
 }
@@ -30,7 +35,7 @@
 
 \item{newdata}{new data for predictions}
 
-\item{type}{type of predictions. The default is on the scale of the linear predictor, "response" is on the scale of the response, and "class" means that class predictions are returned (if it is a classification task)}
+\item{type}{type of predictions. The default is on the scale of the linear predictor, "response" is on the scale of the response, and "class" returns class predictions: the most probable class for cross-entropy, multinomial and clogit, and the response probability thresholded at 0.5 for binomial, bernoulli and mvp. Not available for losses without classes (mse, mae, gaussian, poisson, nbinom)}
 
 \item{device}{device on which network should be trained on.}
 
@@ -38,12 +43,19 @@
 
 \item{return_embeddings}{Return embeddings instead of predictions}
 
+\item{interval}{"confidence" (bootstrapped models only) gives quantiles of the predictions of the bootstrap replicates; "prediction" gives an interval for a new observation and requires a loss that corresponds to a likelihood with a continuous or count response ("gaussian", "poisson" or "nbinom"). Without bootstrap, the prediction interval consists of the quantiles of the fitted response distribution and ignores the uncertainty of the network; with bootstrap, of draws pooled over the replicates. Intervals are on the response scale, \code{type} and \code{reduce} are then ignored}
+
+\item{level}{coverage of the interval}
+
 \item{...}{additional arguments}
 
 \item{reduce}{predictions from bootstrapped model are by default reduced (mean, optional median or none)}
+
+\item{nsim}{draws per bootstrap replicate for \code{interval = "prediction"}, by default so that there are at least 1000 draws in total. The pooled draws are held in memory at once, n x responses x (replicates x nsim) values}
 }
 \value{
-prediction matrix
+prediction matrix. With \code{interval}, a matrix with the columns fit, lwr and upr for one response, otherwise a list of three matrices fit, lwr and upr.
+The standard deviation or dispersion of the loss is fitted on the training data, so prediction intervals can be too narrow when the network overfits.
 }
 \description{
 Predict from a fitted dnn model
@@ -65,6 +77,10 @@ predictions <- predict(nn.fit, iris[validation_set,])
 plot(iris[validation_set,]$Sepal.Length,predictions)
 # MAE
 mean(abs(predictions-iris[validation_set,]$Sepal.Length))
+
+# 95\% prediction interval, gaussian loss
+nn.gauss <- dnn(Sepal.Length~., data = datasets::iris[-validation_set,], loss = "gaussian")
+head(predict(nn.gauss, iris[validation_set,], interval = "prediction"))
 }
 }
 }

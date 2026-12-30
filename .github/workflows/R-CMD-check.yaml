@@ -1,6 +1,7 @@
 on:
   schedule:
   - cron: '0 0 * * *'
+  workflow_dispatch:
   push:
     branches:
       - main
@@ -33,6 +34,9 @@ jobs:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       KMP_DUPLICATE_LIB_OK: TRUE
       _R_CHECK_FORCE_SUGGESTS_: false
+      TORCH_INSTALL: 1
+      # the extended test tier (tests/testthat/utils.R) runs in the nightly cron and on manual dispatch, on one platform
+      CITO_EXTENDED_TESTS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.config.os == 'ubuntu-latest' && matrix.config.r == 'release' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -64,10 +68,16 @@ jobs:
           extra-packages: any::rcmdcheck
           needs: check
 
+      # without libtorch every torch test skips (run 49615249786: 4 passed, 111 skipped)
+      - name: Install libtorch
+        run: Rscript -e 'torch::install_torch()'
+        shell: bash
+
       - name: Check I
         env:
           _R_CHECK_CRAN_INCOMING_REMOTE_: false
           CI: true
+          NOT_CRAN: true
         run: |
           options(crayon.enabled = TRUE)
           rcmdcheck::rcmdcheck(args = c("--no-multiarch", "--no-manual"), error_on = "error", check_dir = "check")
@@ -84,7 +94,8 @@ jobs:
           CI: true
         run: |
           options(crayon.enabled = TRUE)
-          rcmdcheck::rcmdcheck(args = c("--no-manual", "--as-cran"), error_on = "error", check_dir = "check")
+          # the examples already ran in Check I and train networks (~250 s)
+          rcmdcheck::rcmdcheck(args = c("--no-manual", "--as-cran", "--no-tests", "--no-examples"), error_on = "error", check_dir = "check")
         shell: Rscript {0}
 
       - name: Upload check results
@@ -94,8 +105,8 @@ jobs:
           name: ${{ matrix.config.os }}-r${{ matrix.config.r }}-results
           path: check
 
-  # R CMD check skips every test without a torch backend, so the compiled image and raster readers
-  # would never execute on macOS and Windows; this job installs torch and runs their tests there
+  # asserts that the compiled TIFF decoder is built on macOS and Windows; since libtorch is installed
+  # in R-CMD-check the reader tests run there as well, so this job is now partly redundant
   compiled-readers:
     # after the check, so that it does not wait for a second macOS runner and time out
     needs: R-CMD-check
