@@ -1244,6 +1244,7 @@ predict.citodnn <- function(object,
   }
 
   Z = NULL
+  kept = NULL
 
   if(is.null(newdata)){
     sample_names <- rownames(object$data$X)
@@ -1257,9 +1258,11 @@ predict.citodnn <- function(object,
     masked <- object$model_properties$masking$names
     mm <- stats::model.matrix(stats::as.formula(stats::delete.response(object$call$formula)), to_sentinel(newdata, masked), xlev = object$data$xlvls)[,-1,drop=FALSE]
     mm <- from_sentinel(mm, masked, NaN)
-    # model.matrix drops rows containing NAs, so the names and the embedding codes have to
-    # follow the rows it kept, otherwise predictions are misaligned or the naming errors
-    sample_names <- if(had_rownames) rownames(mm) else NULL
+    # model.matrix drops rows containing NAs: the embedding codes and Y follow the rows it kept,
+    # and the dropped rows come back as NA at the end
+    kept <- if(is.null(rownames(mm))) seq_len(nrow(newdata)) else match(rownames(mm), rownames(newdata))
+    sample_names <- if(had_rownames) rownames(newdata) else NULL
+    if(!is.null(Y)) Y <- as.matrix(Y)[kept, , drop = FALSE]
     X <- torch::torch_tensor(mm)
 
     if(!is.null(object$model_properties$embeddings)) {
@@ -1291,8 +1294,6 @@ predict.citodnn <- function(object,
   })
   pred <- do.call(rbind, pred)
 
-  if(!is.null(sample_names)) rownames(pred) <- sample_names
-
   if(!return_embeddings) {
     if(!is.null(given)) pred[, object$model_properties$masking$resp][!is.na(given)] <- NA
 
@@ -1301,8 +1302,23 @@ predict.citodnn <- function(object,
     }
     if(type == "class") pred <- class_prediction(object$loss, pred)
   }
+  if(!is.null(kept)) pred <- fill_rows(pred, kept, nrow(newdata))
+  if(!is.null(sample_names) && !is.null(dim(pred))) rownames(pred) <- sample_names
 
   return(pred)
+}
+
+# one output row per row of newdata, NA where a predictor was NA
+fill_rows = function(x, kept, n) {
+  if(length(kept) == n) return(x)
+  if(is.null(dim(x))) {
+    out = x[rep(NA_integer_, n)]
+    out[kept] = x
+  } else {
+    out = x[rep(NA_integer_, n), , drop = FALSE]
+    out[kept, ] = x
+  }
+  out
 }
 
 

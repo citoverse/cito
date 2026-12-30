@@ -311,3 +311,24 @@ testthat::test_that("mvp predictions recover the true marginal probability", {
   # 0.168 with the probability at z = 0 (cito <= 1.3), 0.042 with the marginal
   testthat::expect_lt(sqrt(mean((predict(m, type = "response") - p_true)^2)), 0.08)
 })
+
+
+testthat::test_that("predict() returns NA in place for rows of newdata with NA predictors", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  set.seed(4)
+  d = data.frame(x = rnorm(50), f = factor(sample(letters[1:3], 50, TRUE)))
+  d$y = d$x + rnorm(50)
+  m = dnn(y ~ x + e(f), data = d, loss = "gaussian", epochs = 2L, verbose = FALSE, plot = FALSE)
+  nd = d[1:5, ]
+  nd$x[2] = NA
+  p = predict(m, newdata = nd)
+  testthat::expect_equal(nrow(p), 5L)
+  testthat::expect_equal(which(is.na(p)), 2L)
+  testthat::expect_equal(p[-2, ], predict(m, newdata = nd[-2, ])[, 1])
+  testthat::expect_equal(nrow(predict(m, newdata = nd, interval = "prediction")), 5L)
+  fc = dnn(Species ~ ., data = iris, loss = "cross-entropy", epochs = 1L, verbose = FALSE, plot = FALSE)
+  nd = iris[c(1, 51, 101), ]
+  nd$Sepal.Length[2] = NA
+  testthat::expect_equal(which(is.na(predict(fc, as.matrix(nd[, 1:4]), type = "class"))), 2L)
+})
