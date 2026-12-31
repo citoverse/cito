@@ -60,7 +60,7 @@ PDP.citodnn <- function(model,
 
   model <- check_model(model)
 
-  data <- if(is.null(data)) xai_data(model) else prepare_newdata(model, data)
+  data <- if(is.null(data)) xai_data(model) else unconditional(model, prepare_newdata(model, data))
 
   if(is.null(variable)) variable <- get_var_names(model$training_properties$formula, data[1,])
   if(!any(variable %in% get_var_names(model$training_properties$formula, data[1,]))){
@@ -149,7 +149,7 @@ PDP.citodnnBootstrap <- function(model,
   if(type == "response") response_invlink(model$models[[1]]$loss)
   old_quiet = quiet_invlink(TRUE)
   on.exit(quiet_invlink(old_quiet), add = TRUE)
-  data <- if(is.null(data)) model$data$data else prepare_newdata(model, data)
+  data <- unconditional(model, if(is.null(data)) model$data$data else prepare_newdata(model, data))
 
   if(is.null(variable)) variable <- get_var_names(model$models[[1]]$training_properties$formula, data[1,])
   if(!any(variable %in% get_var_names(model$models[[1]]$training_properties$formula, data[1,]))){
@@ -161,7 +161,8 @@ PDP.citodnnBootstrap <- function(model,
   y <- NULL
   ci <- NULL
 
-  perm_data <- stats::model.matrix(model$models[[1]]$training_properties$formula, data)[, -1, drop=FALSE]
+  # without the response: its NA cells (unknown response inputs) must not drop rows
+  perm_data <- stats::model.matrix(stats::delete.response(stats::terms(model$models[[1]]$training_properties$formula)), data)[, -1, drop=FALSE]
 
   if(parallel == FALSE) {
   pb = progress::progress_bar$new(total = length(model$models), format = "[:bar] :percent :eta", width = round(getOption("width")/2))
@@ -427,7 +428,7 @@ ALE.citodnn <- function(model,
   old_quiet = quiet_invlink(TRUE)
   on.exit(quiet_invlink(old_quiet), add = TRUE)
   new_data <- data
-  data <- if(is.null(data)) model$data$data else prepare_newdata(model, data)
+  data <- unconditional(model, if(is.null(data)) model$data$data else prepare_newdata(model, data))
   if(is.null(variable)) variable <- get_var_names(model$training_properties$formula, data[1,])
   if(!any(variable %in% get_var_names(model$training_properties$formula, data[1,]))){
     warning("unknown variable")
@@ -520,7 +521,7 @@ ALE.citodnnBootstrap <- function(model,
     for(b in 1:length(model$models)) {
       model_indv = model$models[[b]]
       model_indv <- check_model(model_indv)
-      data <- if(is.null(data)) xai_data(model) else prepare_newdata(model, data)
+      data <- if(is.null(data)) xai_data(model) else unconditional(model, prepare_newdata(model, data))
       if(is.null(variable)) variable <- get_var_names(model_indv$training_properties$formula, data[1,])
       if(!any(variable %in% get_var_names(model_indv$training_properties$formula, data[1,]))){
         warning("unknown variable")
@@ -536,7 +537,7 @@ ALE.citodnnBootstrap <- function(model,
       ce = NULL
       if(analytical) {
         # the effects stored on a replicate refer to its resampled rows, not to data
-        ce = get_ce_for(model_indv, data = if(is.null(new_data)) model$data$data else new_data)
+        ce = get_ce_for(model_indv, data = unconditional(model_indv, if(is.null(new_data)) model$data$data else new_data))
         predictions = stats::predict(model_indv, data[ce$row_indices,,drop=FALSE], type = type,...)
       }
       p_ret <- sapply (variable,function(v){
@@ -562,7 +563,7 @@ ALE.citodnnBootstrap <- function(model,
     results_boot <- parabar::par_lapply(backend, 1:length(model$models), function(b) {
       model_indv = model$models[[b]]
       model_indv <- check_model(model_indv)
-      data <- if(is.null(data)) xai_data(model) else prepare_newdata(model, data)
+      data <- if(is.null(data)) xai_data(model) else unconditional(model, prepare_newdata(model, data))
       if(is.null(variable)) variable <- get_var_names(model_indv$training_properties$formula, data[1,])
       if(!any(variable %in% get_var_names(model_indv$training_properties$formula, data[1,]))){
         warning("unknown variable")
@@ -577,7 +578,7 @@ ALE.citodnnBootstrap <- function(model,
       }
       ce = NULL
       if(analytical) {
-        ce = get_ce_for(model_indv, data = if(is.null(new_data)) model$data$data else new_data)
+        ce = get_ce_for(model_indv, data = unconditional(model_indv, if(is.null(new_data)) model$data$data else new_data))
         predictions = stats::predict(model_indv, data[ce$row_indices,,drop=FALSE], type = type,...)
       }
       p_ret <- sapply (variable,function(v){
@@ -928,6 +929,7 @@ get_importance<- function(model,
     if(is.vector(model$data$Y)) model$data$Y = model$data$original$Y[-model$data$indices]
   }
 
+  model$data$data = unconditional(model, model$data$data)
   if(is.null(n_permute)) n_permute <- ceiling(sqrt(nrow(model$data$data))*3)
 
     true = model$data$Y
@@ -1069,7 +1071,7 @@ ACE = function(object,
   device = match.arg(device)
   object = check_model(object)
 
-  data = if(is.null(data)) xai_data(object) else prepare_newdata(object, data)
+  data = if(is.null(data)) xai_data(object) else unconditional(object, prepare_newdata(object, data))
 
   # the finite differences are taken on `data` itself but evaluated through predict(), which
   # drops rows with NAs in the model frame, so those rows have to go before the indices are drawn

@@ -46,14 +46,16 @@ test_that("NA of masked columns stays with its row whatever the row names, and N
   env = d$env
   env$X.2[11:30] = NA
   env$X.3[1] = NA
-  fit = dnn(X = env, Y = Y, loss = "bernoulli", masking = ~ . + X.2, epochs = 2L, validation = 0.2, plot = FALSE, verbose = FALSE)
+  fit = dnn(X = cbind(env, Y), Y = Y, loss = "bernoulli", masking = ~ X.2, epochs = 2L, validation = 0.2, plot = FALSE, verbose = FALSE)
   expect_equal(nrow(fit$data$X), 299)
   expect_equal(sum(is.nan(fit$data$X[, "X.2"])), 20)
   expect_true(all(is.nan(fit$data$X[10:29, "X.2"])))
   expect_true(is.finite(fit$losses$train_l[2]) && is.finite(fit$losses$valid_l[2]))
   dd = data.frame(d$Y, d$env)
   dd$sp1[1:10] = NA
-  fit = dnn(cbind(sp1, sp2, sp3) ~ X.1 + X.2, data = dd, loss = "bernoulli", masking = ~ sp1 + sp2, epochs = 2L, plot = FALSE, verbose = FALSE)
+  # naming the response inputs in masking as well changes nothing
+  fit = dnn(cbind(sp1, sp2, sp3) ~ X.1 + X.2 + sp1 + sp2, data = dd, loss = "bernoulli", masking = ~ sp1 + sp2, epochs = 2L, plot = FALSE, verbose = FALSE)
+  expect_equal(fit$model_properties$masking$resp, 1:2)
   expect_equal(nrow(fit$data$X), 300)
   expect_true(is.finite(fit$losses$train_l[2]))
   expect_equal(nrow(predict(fit, newdata = dd)), 300)
@@ -63,7 +65,7 @@ test_that("a response given as input is scored only where hidden, and hidden val
   testthat::skip_on_cran()
   skip_if_no_torch()
   d = sim_mask()
-  fit = dnn(X = d$env, Y = d$Y, loss = "bernoulli", masking = ~ ., epochs = 3L, validation = 0.2, plot = FALSE, verbose = FALSE)
+  fit = dnn(X = cbind(d$env, d$Y), Y = d$Y, loss = "bernoulli", epochs = 3L, validation = 0.2, plot = FALSE, verbose = FALSE)
   expect_equal(fit$model_properties$masking$resp, 1:5)
   x = torch::torch_tensor(cbind(as.matrix(d$env), d$Y)[1:50, ])
   fit$net$train()
@@ -85,32 +87,37 @@ test_that("a response given as input is scored only where hidden, and hidden val
   expect_false(any(fit$data$val_hidden[-v, ]))
 })
 
-test_that("predict() of a dnn() with the response as input conditions on Y", {
+test_that("predict() of a dnn() with the responses as predictors conditions on the responses in newdata", {
   testthat::skip_on_cran()
   skip_if_no_torch()
   d = sim_mask()
-  fit = dnn(X = d$env, Y = d$Y, loss = "bernoulli", masking = ~ sp1 + sp2 + sp3, epochs = 3L, plot = FALSE, verbose = FALSE)
+  dd = data.frame(d$env, d$Y)
+  fit = dnn(cbind(sp1, sp2, sp3, sp4, sp5) ~ X.1 + X.2 + X.3 + sp1 + sp2 + sp3, data = dd, loss = "bernoulli", epochs = 3L, plot = FALSE, verbose = FALSE)
   expect_equal(fit$model_properties$masking$resp, 1:3)
+  expect_output(print(fit), "sp1 \\+ sp2 \\+ sp3, data = dd")
+  expect_output(print(fit), "Responses as input, hidden at random in training: sp1, sp2, sp3")
   p0 = predict(fit)
   expect_equal(dim(p0), dim(d$Y))
-  expect_equal(p0, predict(fit, Y = d$Y * NA))
-  Yc = d$Y
-  Yc[, 1] = NA
-  p1 = predict(fit, Y = Yc[, c("sp2", "sp1")])
+  expect_equal(unname(p0), unname(predict(fit, newdata = d$env)))
+  expect_equal(unname(p0), unname(predict(fit, newdata = data.frame(d$env, sp1 = NA, sp2 = NA, sp3 = NA))))
+  # sp2 given, sp1 NA, sp3 absent: sp1 and sp3 are predicted given sp2
+  nd = data.frame(d$env, sp2 = d$Y[, "sp2"], sp1 = NA)
+  p1 = predict(fit, newdata = nd)
   expect_true(all(is.na(p1[, 2])))
   expect_false(anyNA(p1[, c(1, 3:5)]))
   expect_false(isTRUE(all.equal(p0[, 1], p1[, 1])))
-  # responses not given as input are always predicted, given ones never
-  p2 = predict(fit, Y = d$Y)
+  # responses that are no predictors are always predicted, given ones never
+  p2 = expect_warning(predict(fit, newdata = dd), "Every response input")
   expect_false(anyNA(p2[, 4:5]))
   expect_true(all(is.na(p2[, 1:3])))
   f = tempfile(fileext = ".rds")
   saveRDS(fit, f)
-  expect_equal(predict(readRDS(f), Y = Yc), predict(fit, Y = Yc))
+  expect_equal(predict(readRDS(f), newdata = nd), p1)
   expect_error(continue_training(fit, epochs = 1L, verbose = FALSE), NA)
-  expect_warning(summary(fit), "also inputs")
-  expect_error(predict(fit, Y = `colnames<-`(d$Y, paste0("x", 1:5))), "no response")
-  expect_error(predict(fit, Y = d$Y[, 4:5]), "none of the responses")
+  expect_warning(summary(fit), "also predictors")
+  # xAI on data that holds the responses refers to the unconditional prediction
+  expect_equal(suppressWarnings(PDP(fit, variable = "X.1", data = dd, plot = FALSE))[[1]]$data,
+               suppressWarnings(PDP(fit, variable = "X.1", data = transform(dd, sp1 = NA, sp2 = NA, sp3 = NA), plot = FALSE))[[1]]$data)
 })
 
 test_that("dnn() masking refuses what it cannot do", {
@@ -119,17 +126,19 @@ test_that("dnn() masking refuses what it cannot do", {
   d = sim_mask()
   dat = data.frame(d$env, f = factor(sample(letters[1:3], 300, TRUE)), y = d$y)
   expect_error(dnn(y ~ ., data = dat, masking = ~ f, epochs = 1L, plot = FALSE, verbose = FALSE), "numeric")
-  expect_error(dnn(y ~ ., data = dat, masking = ~ nope, epochs = 1L, plot = FALSE, verbose = FALSE), "neither")
+  expect_error(dnn(y ~ ., data = dat, masking = ~ nope, epochs = 1L, plot = FALSE, verbose = FALSE), "no numeric predictor")
   expect_error(dnn(y ~ ., data = dat, masking = ~ log(X.1), epochs = 1L, plot = FALSE, verbose = FALSE), "Only names")
   expect_error(dnn(y ~ X.1 + I(X.1^2) + X.2, data = dat, masking = ~ X.1, epochs = 1L, plot = FALSE, verbose = FALSE), "plain terms")
   expect_error(dnn(y ~ X.1 * X.2, data = dat, masking = ~ X.1, epochs = 1L, plot = FALSE, verbose = FALSE), "plain terms")
-  expect_error(dnn(y ~ ., data = dat, masking = ~ ., epochs = 1L, plot = FALSE, verbose = FALSE), "several response")
-  expect_error(dnn(cbind(sp1, sp2) ~ X.1, data = data.frame(d$Y, d$env), loss = "bernoulli", masking = ~ ., weights = rep(1, 300), epochs = 1L, plot = FALSE, verbose = FALSE), "weights")
-  expect_error(dnn(X = d$env, Y = d$Y[, 1:2], loss = "cross-entropy", masking = ~ ., epochs = 1L, plot = FALSE, verbose = FALSE), "elementwise")
+  # '.' masks the numeric predictors that enter as plain terms
+  expect_equal(dnn(y ~ ., data = dat, masking = ~ ., epochs = 1L, plot = FALSE, verbose = FALSE)$model_properties$masking$names, c("X.1", "X.2", "X.3"))
   dd = data.frame(d$Y, d$env)
-  expect_error(dnn(cbind(sp1, sp2) ~ X.1 + sp1, data = dd, loss = "bernoulli", masking = ~ X.1, epochs = 1L, plot = FALSE, verbose = FALSE), "also predictors")
-  fit = dnn(y ~ ., data = dat, epochs = 1L, plot = FALSE, verbose = FALSE)
-  expect_error(predict(fit, Y = d$Y), "masking")
+  expect_error(dnn(sp1 ~ X.1 + sp1, data = dd, loss = "bernoulli", epochs = 1L, plot = FALSE, verbose = FALSE), "several response")
+  expect_error(dnn(cbind(sp1, sp2) ~ X.1, data = dd, loss = "bernoulli", masking = ~ sp1, epochs = 1L, plot = FALSE, verbose = FALSE), "no predictors")
+  expect_error(dnn(cbind(sp1, sp2) ~ X.1 + log(sp1 + 1), data = dd, loss = "bernoulli", epochs = 1L, plot = FALSE, verbose = FALSE), "plain term")
+  expect_error(dnn(cbind(sp1, sp2) ~ X.1 + sp1 + sp2, data = dd, loss = "bernoulli", weights = rep(1, 300), epochs = 1L, plot = FALSE, verbose = FALSE), "weights")
+  expect_error(dnn(X = cbind(d$env, d$Y[, 1:2]), Y = d$Y[, 1:2], loss = "cross-entropy", epochs = 1L, plot = FALSE, verbose = FALSE), "elementwise")
+  expect_error(dnn(X = cbind(d$env, sp1 = 1 - d$Y[, 1]), Y = d$Y[, 1:2], loss = "bernoulli", epochs = 1L, plot = FALSE, verbose = FALSE), "must equal")
   expect_error(suppressWarnings(mmn(y ~ dnn(~ X.1, data = env, masking = ~ X.1), dataList = list(y = matrix(d$y), env = d$env), epochs = 1L, plot = FALSE, verbose = FALSE)), "inside mmn")
 })
 
@@ -169,12 +178,12 @@ test_that("mmn() hides whole modalities, and NA rows of a masked modality are un
 })
 
 
-test_that("a masked dnn() keeps the own lambda of embeddings and fixed effects", {
+test_that("a masked dnn() keeps the own lambda of embeddings", {
   testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(1)
   d = data.frame(y = rnorm(100), x = rnorm(100), w = rnorm(100), g = factor(sample(letters[1:4], 100, TRUE)))
-  fit = dnn(y ~ x + fe(w) + e(g, lambda = 0.5, alpha = 1), data = d, masking = ~ x, lambda = 0.01,
+  fit = dnn(y ~ x + w + e(g, lambda = 0.5, alpha = 1), data = d, masking = ~ x, lambda = 0.01,
             epochs = 2L, verbose = FALSE, plot = FALSE)
   groups = cito:::penalty_groups(fit, fit$net$named_parameters())
   own = Filter(function(g) any(grepl("e_1", g$names)), groups)
@@ -191,12 +200,13 @@ test_that("simulate(), logLik(), residuals(), intervals and permutation importan
   Y = sapply(1:3, function(j) rpois(200, exp(0.3 * X[, 1] + 0.2 * j * X[, 2])))
   colnames(Y) = paste0("sp", 1:3)
   Y[sample(length(Y), 30)] = NA
-  fit = dnn(X = X, Y = Y, loss = "poisson", masking = ~ ., epochs = 3L, verbose = FALSE, plot = FALSE)
+  fit = dnn(X = cbind(X, Y), Y = Y, loss = "poisson", epochs = 3L, verbose = FALSE, plot = FALSE)
   ll = logLik(fit)
   expect_true(is.finite(as.numeric(ll)))
   expect_equal(dim(simulate(fit, nsim = 2)), c(200, 3, 2))
   expect_equal(sum(is.na(residuals(fit, type = "pearson"))), 30)
   expect_true(all(is.finite(predict(fit, newdata = X, interval = "prediction")$upr)))
+  expect_error(predict(fit, newdata = data.frame(X, Y), interval = "prediction"), "unconditional")
   imp = suppressWarnings(summary(fit, importance = "permutation"))$importance
   expect_true(all(is.finite(as.matrix(imp[, -1]))))
 })
@@ -222,9 +232,9 @@ test_that("mmn() with the response as input predicts a species better given the 
   te = 1201:1500
   arch = create_architecture(conv(2), linear(8))
   torch::torch_manual_seed(1)
-  fit = mmn(Y ~ dnn(~ ., data = env, hidden = 16L) + cnn(X = img, architecture = arch),
+  fit = mmn(Y ~ dnn(~ ., data = env, hidden = 16L) + cnn(X = img, architecture = arch) + dnn(~ ., data = Y),
             dataList = list(Y = d$Y[tr, ], env = d$env[tr, ], img = d$img[tr, , , , drop = FALSE]),
-            loss = "bernoulli", masking = ~ . + b1 + img, epochs = 40L, lr = 0.01, optimizer = "adam",
+            loss = "bernoulli", masking = ~ b1 + img, epochs = 40L, lr = 0.01, optimizer = "adam",
             validation = 0.1, verbose = FALSE, plot = FALSE)
   nd = list(env = d$env[te, ], img = d$img[te, , , , drop = FALSE])
   Y = d$Y[te, ]
@@ -232,10 +242,10 @@ test_that("mmn() with the response as input predicts a species better given the 
   cond = sapply(1:6, function(j) {
     Yg = Y
     Yg[, j] = NA
-    predict(fit, newdata = nd, Y = Yg, type = "response")[, j]
+    predict(fit, newdata = c(nd, list(Y = Yg)), type = "response")[, j]
   })
   expect_lt(ll(cond), ll(predict(fit, newdata = nd, type = "response")) - 0.03)
-  expect_true(all(is.na(predict(fit, newdata = nd, Y = Y))))
+  expect_true(all(is.na(suppressWarnings(predict(fit, newdata = c(nd, list(Y = Y)))))))
   nd$env$b1 = NA
   expect_false(anyNA(predict(fit, newdata = nd)))
 })
@@ -246,64 +256,39 @@ test_that("mmn() masking of predictors and responses works through the S3 surfac
   d = mmn_species(200, 1, 2)
   d$Y[sample(length(d$Y), 40)] = NA
   arch = create_architecture(conv(2), linear(4))
-  pars = list(formula = Y ~ dnn(~ ., data = env) + cnn(X = img, architecture = arch),
-              dataList = list(Y = d$Y, env = d$env, img = d$img), loss = "bernoulli", masking = ~ sp1 + sp2 + b2,
+  pars = list(formula = Y ~ dnn(~ ., data = env) + cnn(X = img, architecture = arch) + dnn(~ sp1 + sp2, data = Y),
+              dataList = list(Y = d$Y, env = d$env, img = d$img), loss = "bernoulli", masking = ~ b2,
               epochs = 2L, validation = 0.2, plot = FALSE, verbose = FALSE)
   fit = do.call(mmn, pars)
   expect_equal(fit$model_properties$masking$resp, 1:2)
   expect_equal(fit$model_properties$masking$pred_cols[[1]], 2L)
+  expect_equal(fit$model_properties$masking$masked, c(FALSE, FALSE))
   Yg = d$Y[, 1:2]
-  p = predict(fit, Y = Yg)
+  nd = list(env = d$env, img = d$img, Y = Yg)
+  p = predict(fit, newdata = nd)
   expect_equal(as.vector(is.na(p[, 1:2])), as.vector(!is.na(Yg)))
   expect_false(anyNA(p[, 3:6]))
-  expect_warning(summary(fit, n_permute = 2L), "also inputs")
+  expect_false(anyNA(predict(fit)))
+  expect_warning(summary(fit, n_permute = 2L), "also predictors")
   f = tempfile(fileext = ".rds")
   saveRDS(fit, f)
-  expect_equal(predict(readRDS(f), Y = Yg), p)
+  expect_equal(predict(readRDS(f), newdata = nd), p)
   expect_error(continue_training(fit, epochs = 1L, verbose = FALSE), NA)
-  complete = list(Y = replace(d$Y, is.na(d$Y), 0L), env = d$env, img = d$img)
-  expect_error(predict(do.call(mmn, modifyList(pars, list(masking = ~ img, dataList = complete))), Y = Yg), "needs a model")
+  # naming the response inputs in masking as well changes nothing, '.' masks the modalities
+  fit2 = do.call(mmn, modifyList(pars, list(masking = ~ . + sp1 + sp2, epochs = 1L)))
+  expect_equal(fit2$model_properties$masking$resp, 1:2)
+  expect_equal(fit2$model_properties$masking$masked, c(TRUE, TRUE))
+  expect_error(do.call(mmn, modifyList(pars, list(formula = Y ~ dnn(~ ., data = env) + cnn(X = img, architecture = arch), masking = ~ sp1))), "no inputs")
+  mix = list(Y = d$Y, mix = data.frame(d$env, d$Y), img = d$img)
+  expect_error(do.call(mmn, modifyList(pars, list(formula = Y ~ cnn(X = img, architecture = arch) + dnn(~ ., data = mix), dataList = mix, masking = NULL))), "responses only")
+  expect_error(do.call(mmn, modifyList(pars, list(formula = Y ~ dnn(~ ., data = Y), masking = NULL))), "besides the responses")
   expect_error(do.call(mmn, modifyList(pars, list(loss = "mvp"))), "elementwise")
   d2 = d
   d2$Y[, 3] = NA
   expect_error(do.call(mmn, modifyList(pars, list(dataList = list(Y = d2$Y, env = d$env, img = d$img)))), "never observed")
 })
 
-test_that("cnn() with the response as input works through the S3 surface and refuses what it cannot do", {
-  testthat::skip_on_cran()
-  skip_if_no_torch()
-  d = mmn_species(200, 1, 3)
-  d$Y[sample(length(d$Y), 40)] = NA
-  arch = create_architecture(conv(2), linear(4))
-  pars = list(X = d$img, Y = d$Y, architecture = arch, loss = "bernoulli", masking = ~ .,
-              epochs = 2L, validation = 0.2, plot = FALSE, verbose = FALSE)
-  wrap_cnn(pars)
-  fit = do.call(cnn, pars)
-  expect_equal(fit$model_properties$masking$resp, 1:6)
-  expect_output(print(fit), "responses given as input")
-  Yg = d$Y
-  Yg[, 1] = NA
-  p = predict(fit, Y = Yg)
-  expect_equal(as.vector(is.na(p)), as.vector(!is.na(Yg)))
-  expect_equal(dim(predict(fit, return_embeddings = TRUE)), c(200L, 32L))
-  f = tempfile(fileext = ".rds")
-  saveRDS(fit, f)
-  expect_equal(predict(readRDS(f), Y = Yg), p)
-  sub = modifyList(pars, list(masking = ~ sp2 + sp4))
-  fit2 = do.call(cnn, modifyList(sub, list(Y = replace(d$Y, is.na(d$Y), 0L))))
-  expect_equal(fit2$model_properties$masking$resp, c(2L, 4L))
-  expect_true(all(is.na(predict(fit2, Y = d$Y[, c("sp2", "sp4")])[, c(2, 4)][!is.na(d$Y[, c(2, 4)])])))
-  # NA in a response that is not an input is not scored
-  expect_true(all(is.finite(do.call(cnn, sub)$losses$train_l)))
-  expect_error(do.call(cnn, modifyList(pars, list(masking = ~ b1))), "names response columns only")
-  expect_error(do.call(cnn, modifyList(pars, list(Y = d$Y[, 1, drop = FALSE]))), "several response columns")
-  expect_error(do.call(cnn, modifyList(pars, list(loss = "mvp"))), "elementwise")
-  expect_error(predict(do.call(cnn, modifyList(pars, list(masking = NULL, Y = replace(d$Y, is.na(d$Y), 0L)))), Y = Yg), "needs a model")
-  expect_warning(mmn(Y ~ cnn(X = img, architecture = arch, masking = ~ .), dataList = list(Y = replace(d$Y, is.na(d$Y), 0L), img = d$img),
-                     loss = "bernoulli", epochs = 1L, plot = FALSE, verbose = FALSE), "'masking' here has no effect")
-})
-
-test_that("cnn() with the response as input predicts a species better given the others, also after transfer()", {
+test_that("mmn() with images and the responses as input predicts a species better given the others, also after transfer()", {
   testthat::skip_on_cran()
   skip_if_no_torch()
   skip_if_not_extended()
@@ -311,21 +296,22 @@ test_that("cnn() with the response as input predicts a species better given the 
   tr = 1:1200
   te = 1201:1500
   torch::torch_manual_seed(1)
-  fit = cnn(d$img[tr, , , , drop = FALSE], d$Y[tr, ], create_architecture(conv(4), linear(16)), loss = "bernoulli",
-            masking = ~ ., epochs = 40L, lr = 0.01, optimizer = "adam", validation = 0.1, verbose = FALSE, plot = FALSE)
-  nd = d$img[te, , , , drop = FALSE]
+  fit = mmn(Y ~ cnn(X = img, architecture = create_architecture(conv(4), linear(16))) + dnn(~ ., data = Y),
+            dataList = list(Y = d$Y[tr, ], img = d$img[tr, , , , drop = FALSE]), loss = "bernoulli",
+            epochs = 40L, lr = 0.01, optimizer = "adam", validation = 0.1, verbose = FALSE, plot = FALSE)
+  nd = list(img = d$img[te, , , , drop = FALSE])
   Y = d$Y[te, ]
   ll = function(p) -mean(Y * log(p) + (1 - Y) * log(1 - p))
   cond = sapply(1:6, function(j) {
     Yg = Y
     Yg[, j] = NA
-    predict(fit, nd, Y = Yg, type = "response")[, j]
+    predict(fit, newdata = c(nd, list(Y = Yg)), type = "response")[, j]
   })
-  expect_lt(ll(cond), ll(predict(fit, nd, type = "response")) - 0.03)
+  expect_lt(ll(cond), ll(predict(fit, newdata = nd, type = "response")) - 0.03)
   img3 = array(rnorm(60 * 3 * 32 * 32), c(60, 3, 32, 32))
-  tf = cnn(img3, d$Y[1:60, ], create_architecture(transfer("resnet18", pretrained = FALSE), linear(8)), loss = "bernoulli",
-           masking = ~ ., epochs = 1L, verbose = FALSE, plot = FALSE)
-  expect_equal(dim(predict(tf, img3, Y = d$Y[1:60, ])), c(60L, 6L))
+  tf = mmn(Y ~ cnn(X = img3, architecture = create_architecture(transfer("resnet18", pretrained = FALSE), linear(8))) + dnn(~ ., data = Y),
+           dataList = list(Y = d$Y[1:60, ], img3 = img3), loss = "bernoulli", epochs = 1L, verbose = FALSE, plot = FALSE)
+  expect_equal(dim(suppressWarnings(predict(tf, newdata = list(img3 = img3, Y = d$Y[1:60, ])))), c(60L, 6L))
 })
 
 test_that("masking works with bootstrap and with hyperparameter tuning", {
@@ -334,13 +320,15 @@ test_that("masking works with bootstrap and with hyperparameter tuning", {
   d = sim_mask(n = 150)
   Yg = d$Y
   Yg[, 1] = NA
-  b = dnn(X = d$env, Y = d$Y, loss = "bernoulli", masking = ~ ., epochs = 2L, bootstrap = 2L, plot = FALSE, verbose = FALSE)
+  b = dnn(X = cbind(d$env, d$Y), Y = d$Y, loss = "bernoulli", epochs = 2L, bootstrap = 2L, plot = FALSE, verbose = FALSE)
   expect_true(all(vapply(b$models, function(m) identical(m$model_properties$masking$resp, 1:5), logical(1))))
-  p = predict(b, newdata = d$env, Y = Yg, type = "response")
+  p = predict(b, newdata = data.frame(d$env, Yg), type = "response")
   expect_true(all(is.na(p[, -1])) && all(is.finite(p[, 1])))
   expect_false(isTRUE(all.equal(p[, 1], predict(b, newdata = d$env, type = "response")[, 1])))
-  expect_warning(summary(b$models[[1]]), "also inputs")
-  m = dnn(X = d$env, Y = d$Y, loss = "bernoulli", masking = ~ . + X.2, epochs = 2L, lr = tune(0.001, 0.01),
+  expect_equal(dim(predict(b)), dim(d$Y))
+  expect_false(anyNA(predict(b)))
+  expect_warning(summary(b$models[[1]]), "also predictors")
+  m = dnn(X = cbind(d$env, d$Y), Y = d$Y, loss = "bernoulli", masking = ~ X.2, epochs = 2L, lr = tune(0.001, 0.01),
           tuning = config_tuning(steps = 2L, CV = 2L), plot = FALSE, verbose = FALSE)
   expect_s3_class(m, "citodnn")
   expect_equal(m$model_properties$masking$resp, 1:5)
@@ -360,13 +348,15 @@ test_that("the validation loss is the pooled mean over the scored cells, also wi
   d$y2 = d$b + rnorm(n, sd = 0.5)
   d$y3 = d$a - d$b + rnorm(n, sd = 0.5)
   d$y3[sample(n, 200)] = NA
-  f = dnn(cbind(y1, y2, y3) ~ a + b, data = d, loss = "mse", epochs = 3L, validation = 0.3, masking = ~ y1 + y2, batchsize = 50L, verbose = FALSE, plot = FALSE)
+  f = dnn(cbind(y1, y2, y3) ~ a + b + y1 + y2, data = d, loss = "mse", epochs = 3L, validation = 0.3, batchsize = 50L, verbose = FALSE, plot = FALSE)
   v = f$data$validation
   vh = f$data$val_hidden[v, , drop = FALSE]
   given = as.matrix(d[v, c("y1", "y2")])
   given[vh] = NA
   f$use_model_epoch = "last"
-  pv = predict(f, newdata = d[v, ], Y = given)
+  nd = d[v, ]
+  nd[, c("y1", "y2")] = given
+  pv = predict(f, newdata = nd)
   Yv = as.matrix(d[v, c("y1", "y2", "y3")])
   scored = cbind(vh, !is.na(Yv[, 3]))
   expect_equal(tail(f$losses$valid_l, 1), mean(((pv - Yv)^2)[scored]), tolerance = 1e-4)
@@ -391,7 +381,7 @@ test_that("metrics of a response-as-input model score only hidden cells", {
   testthat::skip_on_cran()
   skip_if_no_torch()
   d = sim_mask()
-  fit = dnn(X = d$env, Y = d$Y, loss = "bernoulli", masking = ~ ., epochs = 1L, validation = 0.3, metrics = "logloss", verbose = FALSE, plot = FALSE)
+  fit = dnn(X = cbind(d$env, d$Y), Y = d$Y, loss = "bernoulli", epochs = 1L, validation = 0.3, metrics = "logloss", verbose = FALSE, plot = FALSE)
   hidden = matrix(c(TRUE, FALSE, FALSE, TRUE), 2, 2)
   out = list(pred = torch::torch_zeros(2, 2), hidden = torch::torch_tensor(hidden))
   b = metric_batch(fit, out, torch::torch_ones(2, 2))
@@ -405,9 +395,54 @@ test_that("type = 'class' with the response as input gives the 0/1 matrix of a m
   n = 40L
   img = array(rnorm(n * 3 * 5 * 5), c(n, 3, 5, 5))
   Y2 = matrix(rbinom(n * 2, 1, 0.5), n, 2, dimnames = list(NULL, c("a", "b")))
-  m = mmn(Y2 ~ cnn(X = img, architecture = create_architecture(conv(2), linear(5))), dataList = list(Y2 = Y2, img = img),
-          loss = "bernoulli", epochs = 1L, batchsize = 16L, plot = FALSE, verbose = FALSE, masking = ~ a + b)
+  m = mmn(Y2 ~ cnn(X = img, architecture = create_architecture(conv(2), linear(5))) + dnn(~ ., data = Y2), dataList = list(Y2 = Y2, img = img),
+          loss = "bernoulli", epochs = 1L, batchsize = 16L, plot = FALSE, verbose = FALSE)
   p = predict(m, type = "class")
   expect_true(is.matrix(p))
   expect_true(all(p %in% c(0, 1)))
+})
+
+test_that("responses as predictors: unnamed copies, fe(), '.', non-syntactic names, no other predictor, transformed responses", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  d = sim_mask(n = 200)
+  dd = data.frame(d$env, d$Y)
+  fit = function(...) dnn(..., loss = "bernoulli", epochs = 1L, plot = FALSE, verbose = FALSE)
+  # a response under another name would reach the network unmasked
+  Yu = unname(d$Y)
+  expect_error(fit(X = cbind(d$env, Yu), Y = Yu), "equals response column")
+  expect_error(mmn(Y ~ dnn(~ ., data = env) + dnn(~ ., data = Y), dataList = list(Y = Yu, env = d$env), loss = "bernoulli",
+                   epochs = 1L, plot = FALSE, verbose = FALSE), "equals response column")
+  expect_error(fit(cbind(sp1, sp2, sp3) ~ X.1 + fe(X.2) + sp1 + sp2 + sp3, data = dd), "fe\\(\\) is not available")
+  m = suppressWarnings(fit(cbind(sp1, sp2, sp3) ~ . + sp1 + sp2 + sp3, data = dd[, 1:6]))
+  expect_equal(colnames(m$data$X), c("X.1", "X.2", "X.3"))
+  expect_equal(m$model_properties$masking$resp, 1:3)
+  Yb = `colnames<-`(d$Y, c("Parus major", "Sitta europaea", "Turdus merula", "Erithacus rubecula", "Fringilla coelebs"))
+  m = fit(X = cbind(`colnames<-`(d$env, c("bio-1", "bio-2", "bio-3")), Yb), Y = Yb)
+  expect_equal(length(m$model_properties$masking$resp), 5L)
+  expect_equal(ncol(m$data$X), 3L)
+  m = fit(cbind(sp1, sp2, sp3) ~ sp1 + sp2 + sp3, data = dd)
+  expect_equal(ncol(m$data$X), 0L)
+  expect_equal(dim(predict(m, newdata = transform(dd, sp1 = NA))), c(200L, 3L))
+  expect_error(dnn(cbind(log(sp1 + 1), sp2) ~ X.1 + sp1 + sp2, data = dd, loss = "mse", epochs = 1L, plot = FALSE, verbose = FALSE), "untransformed")
+  # '.' in masking leaves out predictors that also enter an interaction
+  expect_equal(dnn(y ~ X.1 * X.2 + X.3, data = data.frame(d$env, y = d$y), masking = ~ ., epochs = 1L, plot = FALSE, verbose = FALSE)$model_properties$masking$names, "X.3")
+  # NA responses keep their rows also without data =
+  sp1 = d$Y[, 1]
+  sp2 = replace(d$Y[, 2], 1:5, NA)
+  X.1 = d$env$X.1
+  expect_equal(nrow(fit(cbind(sp1, sp2) ~ X.1 + sp1 + sp2)$data$X), 200L)
+})
+
+test_that("bootstrapped responses-as-predictors models: tuning scores hidden cells and PDP works", {
+  testthat::skip_on_cran()
+  skip_if_no_torch()
+  d = sim_mask(n = 150)
+  dd = data.frame(d$env, d$Y)
+  f = cbind(sp1, sp2, sp3, sp4, sp5) ~ X.1 + X.2 + X.3 + sp1 + sp2 + sp3 + sp4 + sp5
+  m = expect_no_warning(dnn(f, data = dd, loss = "bernoulli", epochs = 2L, bootstrap = 2L, lr = tune(0.001, 0.01),
+                            tuning = config_tuning(steps = 2L, CV = 2L), plot = FALSE, verbose = FALSE))
+  expect_true(all(is.finite(m$tuning$test)))
+  b = dnn(f, data = dd, loss = "bernoulli", epochs = 2L, bootstrap = 2L, plot = FALSE, verbose = FALSE)
+  expect_error(suppressWarnings(PDP(b, variable = "X.1", plot = FALSE)), NA)
 })

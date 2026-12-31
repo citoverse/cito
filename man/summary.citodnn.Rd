@@ -52,7 +52,7 @@ Feature importances are interpreted similarly to an ANOVA: main and interaction 
 
 Average conditional effects (ACE) are similar to marginal effects and approximate linear effects, i.e. their interpretation is similar to the coefficients in a linear regression model.
 
-For a model whose responses are also inputs (\code{masking = ~ .}), \code{summary()} gives a warning: effects and importances are computed with every response unknown, i.e. for the unconditional prediction, and no conditional gain is reported.
+For a model whose responses are also predictors (MLP++, see the section on input masking in \code{\link{dnn}}), \code{summary()} gives a warning: effects and importances are computed with every response unknown, i.e. for the unconditional prediction, and no conditional gain is reported.
 
 The standard deviation of the ACE quantifies the non-linearity of a feature effect: higher values indicate stronger non-linearities.
 

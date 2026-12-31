@@ -116,8 +116,9 @@ With \code{bootstrap}, the validation rows are held out once, before resampling,
 
 \item{Y}{Response vector, factor, matrix or data.frame, alternative data interface}
 
-\item{masking}{\code{NULL} or a one-sided formula naming the inputs that are hidden at random during
-training, see the section on input masking.}
+\item{masking}{\code{NULL} or a one-sided formula naming the predictors that are hidden at random during
+training (\code{.} = all numeric predictors that enter only as plain terms). Responses that are also predictors in \code{formula} are
+always masked. See the section on input masking.}
 
 \item{metrics}{\code{NULL} (default), or performance metrics computed once per epoch next to the loss: a character
 vector of built-in metrics, or a named list of built-in names and functions \code{function(pred, true)}, see the section on metrics}
@@ -377,8 +378,9 @@ predictors that are missing for some sites (in training or at prediction time), 
 predictions, where some responses are observed at a site and the others are predicted given them
 (e.g. species that were recorded at a site inform the prediction of the species that were not
 surveyed). \code{masking} is a one-sided formula with names and \code{+} only: \code{masking = ~ temp + prec}
-masks two predictors, \code{masking = ~ .} gives all response columns as inputs, and
-\code{masking = ~ . + temp} does both.
+masks two predictors and \code{masking = ~ .} all numeric predictors that enter only as plain terms. A response
+that is also a predictor in the formula, \code{dnn(cbind(sp1, sp2, sp3) ~ temp + sp1 + sp2 + sp3)}, is
+given to the network as input and always masked (see below).
 \subsection{The training scheme}{
 
 For every row of a minibatch a rate \eqn{p \sim U(0,1)} is drawn, and every masked input of that row
@@ -403,45 +405,53 @@ masked predictor predicts without it. \code{\link{conditionalEffects}}, \code{\l
 
 \subsection{The response as input (MLP++, conditional multi-species predictions)}{
 
-Response columns named in \code{masking} are additionally given to the network as inputs, hidden at
-random by the same scheme. The loss scores a response column only in the cells where it was hidden:
-the network never learns to copy an input to the output, but learns to predict each response from the
-predictors and from whatever subset of the other responses is shown. For a site x species matrix,
-\code{dnn(X = env, Y = Y, loss = "bernoulli", masking = ~ .)} fits this conditional multilayer
-perceptron (MLP++). Responses not named in \code{masking} are no inputs and are scored in every row.
+Responses that also appear on the right-hand side of the formula are given to the network as inputs and
+are always hidden at random by the same scheme; naming them in \code{masking} as well is allowed and changes
+nothing. The loss scores such a response only in the cells where it was hidden: the network never learns to
+copy an input to the output, but learns to predict each response from the predictors and from whatever
+subset of the other responses is shown. This is the conditional multilayer perceptron (MLP++):
+\code{dnn(cbind(sp1, sp2, sp3) ~ temp + prec + sp1 + sp2 + sp3, data = d, loss = "bernoulli")}. With the
+X/Y interface, response columns in \code{X} (matched by name, equal to those in \code{Y}) do the same:
+\code{dnn(X = cbind(env, Y), Y = Y, loss = "bernoulli")}. \code{.} on the right-hand side does not include
+the responses (as in \code{lm()}), so they are named explicitly, and a response must enter as a plain term.
+Responses that are no predictors are scored in every row.
 The reported training and validation loss is the mean over the scored cells (in validation pooled
 over the whole validation set), so it is not comparable with the loss of a model without masking.
 
-\code{predict(fit, Y = Ycond)} conditions on observed responses: \code{Ycond} has one row per row of
-\code{newdata} and holds the observed values, with \code{NA} for the responses that are to be
-predicted. Responses given in \code{Ycond} are not predicted and are returned as \code{NA}.
-\code{predict(fit)} without \code{Y} treats all responses as unknown and predicts every response from
-the predictors alone (the unconditional prediction, which the network learned from the rows in which all
-responses were hidden). To predict every species given all others, call \code{predict()} once per
-species with that species set to \code{NA} in \code{Y}.
+\code{predict(fit, newdata)} conditions on the responses in \code{newdata}, as on any predictor: the
+observed values are given, \code{NA} cells and absent columns are unknown and predicted. Responses given in
+\code{newdata} are not predicted and are returned as \code{NA}; if every one is given, \code{predict()}
+warns. \code{predict(fit)} without \code{newdata}, and \code{newdata} without the response columns, treat
+all responses as unknown and predict every response from the predictors alone (the unconditional
+prediction, which the network learned from the rows in which all responses were hidden). To predict every
+species given all others, call \code{predict()} once per species with that species set to \code{NA} in
+\code{newdata}.
 
 \code{NA} in a response column given as input (a species not surveyed at a site) is unknown and never
 scored, so the row is kept; a response column that is \code{NA} in every row stops with an error.
 \code{NA} in other response columns is not scored either (see "Missing values").
 
 The methods for fitted models use the unconditional prediction: \code{fitted()}, \code{residuals()},
-\code{logLik()}, \code{simulate()} and prediction intervals are computed with all responses unknown,
-and \code{logLik()} sums over the observed cells only. Permutation importance (\code{summary()}) is
-computed with all responses unknown and on the observed cells.
+\code{logLik()} and \code{simulate()} without \code{newdata} are computed with all responses unknown, and
+\code{logLik()} sums over the observed cells only. Prediction intervals are unconditional and need the
+response columns of \code{newdata} to be \code{NA} or absent. \code{\link{conditionalEffects}},
+\code{\link{PDP}}, \code{\link{ALE}} and permutation importance (\code{summary()}) set the responses to
+unknown, also in data given to them, and refer to the unconditional prediction.
 
-Restrictions: the response can be given as input only with several response columns, the loss must
+Restrictions: a response can be a predictor only with several response columns, the loss must
 be elementwise (\code{"mse"}, \code{"mae"}, \code{"gaussian"}, \code{"bernoulli"}, \code{"poisson"},
-\code{"nbinom"} or a custom function), and \code{weights} are not supported.
+\code{"nbinom"} or a custom function), and \code{weights} are not supported. \code{fe()} is not available with masking.
 
 Bootstrap and tuning: every bootstrap replicate is a model of its own and draws its own random masks;
-\code{predict(Y = )} on a bootstrapped model conditions every replicate on \code{Y} and aggregates the
-conditional predictions. In hyperparameter tuning, a held-out fold is scored like the validation set: each
-row gets one random mask from the training scheme, the visible responses are given to \code{predict()}, and
-the loss is summed over the hidden cells. \code{summary()} warns that the responses are also inputs: its
-effects and importances refer to the unconditional prediction.
+\code{predict(newdata = )} on a bootstrapped model conditions every replicate on the responses in
+\code{newdata} and aggregates the conditional predictions. In hyperparameter tuning, a held-out fold is
+scored like the validation set: each row gets one random mask from the training scheme, the visible
+responses are given to \code{predict()}, and the loss is summed over the hidden cells. \code{summary()}
+warns that the responses are also predictors: its effects and importances refer to the unconditional
+prediction.
 
-For images use \code{cnn(masking = ~ .)}, and for
-images together with tabular data \code{mmn(masking = )}, which can also hide whole modalities.
+For images, alone or with tabular data, use \code{\link{mmn}} with the responses as a \code{dnn()} term;
+\code{mmn(masking = )} can also hide whole modalities.
 }
 }
 
@@ -661,14 +671,16 @@ new_iris <- datasets::iris
 new_iris$Petal.Width <- NA
 head(predict(nn.fit, newdata = new_iris))
 
-# The response as masked input (a conditional multi-species model, MLP++)
+# The species as predictors of each other (a conditional multi-species model, MLP++):
+# response columns in X are inputs, hidden at random in training
 data(butterflies)
-nn.fit <- dnn(X = scale(butterflies$env), Y = butterflies$PA, loss = "bernoulli", masking = ~ .,
+env <- scale(butterflies$env)
+nn.fit <- dnn(X = cbind(env, butterflies$PA), Y = butterflies$PA, loss = "bernoulli",
               optimizer = "adam", lr = 0.001, epochs = 20L, verbose = FALSE, plot = FALSE)
-Ycond <- butterflies$PA
-Ycond[, 1:10] <- NA
+given <- data.frame(env, butterflies$PA, check.names = FALSE)
+given[, 1:10 + ncol(env)] <- NA
 # the first ten species given the observed other 45
-head(predict(nn.fit, Y = Ycond, type = "response")[, 1:10])
+head(predict(nn.fit, newdata = given, type = "response")[, 1:10])
 }
 }
 }

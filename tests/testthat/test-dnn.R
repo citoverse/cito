@@ -381,8 +381,8 @@ testthat::test_that("metrics for classification, counts and masked models", {
   testthat::expect_equal(m$metrics$metric, c("rmse", "spearman"))
   d$Y1 = rbinom(100, 1, 0.5)
   d$Y2 = rbinom(100, 1, 0.5)
-  m = dnn(cbind(Y1, Y2) ~ x, data = d, loss = "bernoulli", epochs = 2L, validation = 0.3, verbose = FALSE, plot = FALSE, ce = FALSE,
-          masking = ~ Y1 + Y2, metrics = "auc")
+  m = dnn(cbind(Y1, Y2) ~ x + Y1 + Y2, data = d, loss = "bernoulli", epochs = 2L, validation = 0.3, verbose = FALSE, plot = FALSE, ce = FALSE,
+          metrics = "auc")
   testthat::expect_equal(nrow(m$metrics), 2 * 3)
 })
 

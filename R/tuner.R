@@ -39,7 +39,7 @@ tune = function(lower = NULL, upper = NULL, fixed = NULL, additional = NULL, val
 #' @return A list with the tuning settings, passed to the \code{tuning} argument of \code{\link{dnn}}.
 #'
 #' @details
-#' Every fold is scored with the loss of the model on its held-out rows, summed over the rows, from the linear predictor. Cells with \code{NA} in the response are not scored. For a \code{dnn()} whose responses are also inputs (\code{masking}), the held-out rows get one random mask from the training scheme, the same for every tuning step; the visible responses are given to \code{predict()} and only the hidden cells are scored.
+#' Every fold is scored with the loss of the model on its held-out rows, summed over the rows, from the linear predictor. Cells with \code{NA} in the response are not scored. For a \code{dnn()} whose responses are also predictors (MLP++), the held-out rows get one random mask from the training scheme, the same for every tuning step; the visible responses are given to \code{predict()} in \code{newdata} and only the hidden cells are scored.
 #'
 #' Note that hyperparameter tuning can be expensive. We have implemented an option to parallelize hyperparameter tuning, including parallelization over one or more GPUs (the hyperparameter evaluation is parallelized, not the CV). This can be especially useful for small models. For example, if you have 4 GPUs, 20 CPU cores, and 20 steps (random samples from the random search), you could run `dnn(..., device="cuda",lr = tune(), batchsize=tune(), tuning=config_tuning(parallel=20, NGPU=4)', which will distribute 20 model fits across 4 GPUs, so that each GPU will process 5 models (in parallel).
 #'
@@ -63,10 +63,10 @@ config_tuning = function(CV = 5, steps = 10, parallel = FALSE, NGPU = 1, cancel 
 # a NA loss is an expected outcome for some tuning steps, which are scored as failed instead
 # Summed loss of a held-out fold, from the linear predictor (link(invlink(eta)) is not eta for mvp). With the
 # response as input, each row gets one random mask from the training scheme, the same for every tuning step
-# (seed per fold), the visible responses are given to predict(), and only the hidden cells are scored.
+# (seed per fold), the visible responses are given to predict() in newdata, and only the hidden cells are scored.
 fold_loss = function(m, newdata, Y, weights, device, seed = NULL) {
   loss = na_loss(m$loss, as.matrix(Y$cpu()))
-  ms = m$model_properties$masking
+  ms = (if(inherits(m, "citodnnBootstrap")) m$models[[1]] else m)$model_properties$masking
   if(is.null(ms) || length(ms$resp) == 0) {
     eta = torch::torch_tensor(stats::predict(m, newdata = newdata, type = "link"), dtype = torch::torch_float32(), device = device)
     l = if(is.null(weights)) loss(eta, Y$to(device = device)) else loss(eta, Y$to(device = device), torch::torch_tensor(weights, device = device))
@@ -77,8 +77,9 @@ fold_loss = function(m, newdata, Y, weights, device, seed = NULL) {
   hidden = if(is.null(seed)) draw() else with_seed(seed, draw())
   given = Y[, ms$resp, drop = FALSE]
   given[hidden] = NA
-  colnames(given) = ms$responses[ms$resp]
-  eta = stats::predict(m, newdata = newdata, Y = given, type = "link")
+  newdata = data.frame(newdata, check.names = FALSE)
+  newdata[, ms$responses[ms$resp]] = given
+  eta = stats::predict(m, newdata = newdata, type = "link")
   scored = matrix(TRUE, nrow(Y), ncol(Y))
   scored[, ms$resp] = hidden
   scored = scored & !is.na(Y)

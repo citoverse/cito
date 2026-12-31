@@ -31,7 +31,6 @@ cnn(
   device = c("cpu", "cuda", "mps"),
   plot = TRUE,
   verbose = TRUE,
-  masking = NULL,
   metrics = NULL,
   metrics_train = FALSE,
   checkpoints = NULL
@@ -88,9 +87,6 @@ cnn(
 
 \item{verbose}{Whether to print detailed training progress. Default is TRUE.}
 
-\item{masking}{\code{NULL} or a one-sided formula naming response columns (\code{.} = all of them) that are
-given to the network as inputs, hidden at random during training, see the section on masking.}
-
 \item{metrics}{\code{NULL} (default), or performance metrics computed once per epoch next to the loss: a character
 vector of built-in metrics, or a named list of built-in names and functions \code{function(pred, true)}, see the section on metrics in \code{\link{dnn}}}
 
@@ -135,20 +131,9 @@ The key components of a CNN are convolutional layers, pooling layers and fully-c
 The architecture of the CNN that will be created and trained by this function is defined by an object of class 'citoarchitecture'. See \code{\link{create_architecture}} for detailed information on how to define and customize your CNN architecture.
 }
 
-\section{Masking: the response as input (conditional multi-species predictions)}{
-\code{masking = ~ .} gives all response columns to the network as inputs (\code{masking = ~ sp1 + sp2}
-only the named ones), as in the conditional multilayer perceptron (MLP++) of \code{\link{dnn}}: in
-training they are hidden at random with a rate \eqn{p \sim U(0,1)} drawn per row, and the loss scores
-them only where hidden. The responses enter after the convolutional layers (after the pretrained model
-of \code{\link{transfer}}), next to the image features, as values and unknown indicators, and the
-linear layers of the architecture combine both; \code{print()} shows the architecture without these
-extra inputs. \code{predict(fit, newdata, Y = Ycond)} conditions on the observed responses (\code{NA} =
-unknown) and returns the given ones as \code{NA}; without \code{Y} every response is predicted from
-the image alone. \code{NA} in a response column given as input is unknown and never scored. The images
-themselves are not masked. Not available with \code{custom} networks or with batch normalization in
-the linear layers; the loss must be elementwise and \code{weights} are not supported. The section on
-input masking in \code{\link{dnn}} describes the training scheme, the validation loss and the restrictions
-in detail.
+\section{Responses as input}{
+The conditional multi-species model with the responses as input (MLP++, see \code{\link{dnn}}) takes
+images through \code{\link{mmn}}: \code{mmn(Y ~ cnn(X = images, ...) + dnn(~ ., data = Y), ...)}.
 }
 
 \section{Data Augmentation}{
@@ -234,14 +219,6 @@ analyze_training(cnn.fit)
 ## Predictions, and the output of the last hidden layer (embeddings)
 predict(cnn.fit, newdata = X[1:5,,,,drop = FALSE], type = "class")
 dim(predict(cnn.fit, newdata = X[1:5,,,,drop = FALSE], return_embeddings = TRUE))
-
-## Several responses, given to the network as masked inputs (masking = ~ .):
-## each response is predicted from the image and from the responses that are given
-Y2 <- cbind(shape = as.integer(Y) - 1L, follower = rbinom(length(Y), 1, ifelse(as.integer(Y) == 1L, 0.2, 0.8)))
-cnn.cond <- cnn(X, Y2, architecture, loss = "bernoulli", masking = ~ ., epochs = 2, device = device)
-Ygiven <- Y2[1:5, ]
-Ygiven[, "follower"] <- NA
-predict(cnn.cond, newdata = X[1:5,,,,drop = FALSE], Y = Ygiven, type = "response")
 
 ## Data augmentation: random 90 degree rotations and flips of every image,
 ## drawn anew in each epoch

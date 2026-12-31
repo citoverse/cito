@@ -41,14 +41,6 @@ analyze_training(cnn.fit)
 predict(cnn.fit, newdata = X[1:5,,,,drop = FALSE], type = "class")
 dim(predict(cnn.fit, newdata = X[1:5,,,,drop = FALSE], return_embeddings = TRUE))
 
-## Several responses, given to the network as masked inputs (masking = ~ .):
-## each response is predicted from the image and from the responses that are given
-Y2 <- cbind(shape = as.integer(Y) - 1L, follower = rbinom(length(Y), 1, ifelse(as.integer(Y) == 1L, 0.2, 0.8)))
-cnn.cond <- cnn(X, Y2, architecture, loss = "bernoulli", masking = ~ ., epochs = 2, device = device)
-Ygiven <- Y2[1:5, ]
-Ygiven[, "follower"] <- NA
-predict(cnn.cond, newdata = X[1:5,,,,drop = FALSE], Y = Ygiven, type = "response")
-
 ## Data augmentation: random 90 degree rotations and flips of every image,
 ## drawn anew in each epoch
 cnn.aug <- cnn(X, Y, architecture, loss = "cross-entropy", epochs = 2,

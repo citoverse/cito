@@ -1,4 +1,4 @@
-# Input masking for dnn(), cnn() and mmn(): masked inputs are hidden at random in training, with one rate
+# Input masking for dnn() and mmn(): masked inputs are hidden at random in training, with one rate
 # p ~ U(0,1) drawn per row and minibatch, and enter as unknown (0 plus an indicator), as do NA values.
 
 masking_names = function(f) {
@@ -9,10 +9,130 @@ masking_names = function(f) {
   }, character(1))
 }
 
-# Masked columns before get_X_Y(): predictors, and response columns given as input ('.' = all of them).
-masked_vars = function(masking, responses) {
-  nm = masking_names(masking)
-  list(pred = setdiff(nm, c(".", responses)), resp = if("." %in% nm) responses else intersect(nm, responses))
+# Responses that are also predictors of the formula: inputs, hidden at random in training (MLP++).
+response_inputs = function(formula, responses, data = NULL) {
+  if(is.null(formula) || length(formula) < 3) return(character(0))
+  used = intersect(all.vars(formula[[3]]), responses)
+  if(length(used) == 0) return(character(0))
+  if(length(responses) < 2) stop("The response can be a predictor only with several response columns.", call. = FALSE)
+  tt = if("." %in% all.vars(formula[[3]]) && !is.null(data)) stats::terms(formula, data = data) else stats::terms(formula)
+  labels = attr(tt, "term.labels")
+  for(v in used) {
+    inside = labels[vapply(labels, function(l) v %in% all.vars(str2lang(l)), logical(1))]
+    if(!identical(unbacktick(inside), v)) stop("The response '", v, "' must enter the predictors as a plain term, not in: ",
+                                               paste(setdiff(unbacktick(inside), v), collapse = ", "), call. = FALSE)
+  }
+  used
+}
+
+unbacktick = function(x) gsub("^`|`$", "", x)
+
+# Masked columns before get_X_Y(): predictors ('.' = all numeric predictors) and the response inputs,
+# which are always masked; naming them in 'masking' as well is allowed.
+masked_vars = function(masking, responses, inputs, predictors) {
+  nm = if(is.null(masking)) character(0) else masking_names(masking)
+  bad = setdiff(intersect(nm, responses), inputs)
+  if(length(bad) > 0) stop("'masking' names responses that are no predictors: ", paste(bad, collapse = ", "),
+                           ". To give a response as input, add it to the right-hand side of the formula.", call. = FALSE)
+  pred = setdiff(nm, c(".", responses))
+  if("." %in% nm) pred = union(pred, setdiff(predictors(), responses))
+  if(length(pred) == 0 && length(inputs) == 0) return(NULL)
+  list(pred = pred, resp = inputs)
+}
+
+# numeric predictors that enter as plain terms, the meaning of '.' in 'masking'
+plain_predictors = function(formula, data) {
+  labels = attr(stats::terms(formula, data = data), "term.labels")
+  vars = lapply(labels, function(l) all.vars(str2lang(l)))
+  alone = vapply(seq_along(labels), function(i) {
+    l = unbacktick(labels[i])
+    l %in% names(data) && is.numeric(data[[l]]) && !any(vapply(vars[-i], function(v) l %in% v, logical(1)))
+  }, logical(1))
+  unbacktick(labels[alone])
+}
+
+# X/Y interface: response columns in X make the responses predictors; the fit then runs on formula and data
+xy_response_inputs = function(X, Y) {
+  if(is.null(X) || is.null(Y)) return(NULL)
+  Xd = data.frame(X)
+  Yd = stats::setNames(data.frame(as.matrix(Y)), make.names(response_names(NULL, Y), unique = TRUE))
+  resp = names(Yd)
+  inputs = intersect(names(Xd), resp)
+  if(length(inputs) == 0) {
+    refuse_copies(Xd, Yd)
+    return(NULL)
+  }
+  same = vapply(inputs, function(v) isTRUE(all.equal(as.numeric(Xd[[v]]), as.numeric(Yd[[v]]))), logical(1))
+  if(!all(same)) stop("Response columns in X must equal those of Y: ", paste(inputs[!same], collapse = ", "), call. = FALSE)
+  bt = function(v) paste0("`", v, "`")
+  rhs = c(bt(setdiff(names(Xd), inputs)), bt(inputs))
+  formula = stats::as.formula(paste0("cbind(", paste(bt(resp), collapse = ", "), ") ~ ", paste(rhs, collapse = " + ")), env = parent.frame(2))
+  list(formula = formula, data = cbind(Yd, Xd[setdiff(names(Xd), inputs)]))
+}
+
+# a response column in the inputs without the response's name would be shown to the network unmasked
+refuse_copies = function(inputs, Y) {
+  Y = as.matrix(Y)
+  if(ncol(Y) < 2 || !is.numeric(Y)) return(invisible(NULL))
+  num = names(inputs)[vapply(inputs, is.numeric, logical(1))]
+  if(length(num) == 0 || nrow(inputs) != nrow(Y)) return(invisible(NULL))
+  # column sums first, so that only candidates are compared in full
+  sx = vapply(num, function(v) sum(inputs[[v]], na.rm = TRUE), numeric(1))
+  sy = colSums(Y, na.rm = TRUE)
+  for(v in num) for(j in which(abs(sy - sx[v]) < 1e-8 * (1 + abs(sx[v]))))
+    if(isTRUE(all.equal(as.numeric(inputs[[v]]), as.numeric(Y[, j]), check.attributes = FALSE)))
+      stop("The input column '", v, "' equals response column ", j, " but has another name, so it would not be masked. ",
+           "Give the responses as input under their names (column names of Y).", call. = FALSE)
+}
+
+# The response inputs leave the model matrix and the stored formula; the network gets them from the
+# response, next to the predictors.
+strip_inputs = function(X, formula, inputs) {
+  labels = attr(stats::terms(formula), "term.labels")
+  keep = labels[!unbacktick(labels) %in% inputs]
+  f = stats::reformulate(if(length(keep)) keep else "1", response = formula[[2]], env = environment(formula))
+  cols = !unbacktick(colnames(X)) %in% inputs
+  a = attr(X, "assign")
+  X = X[, cols, drop = FALSE]
+  attr(X, "assign") = match(labels[a[cols]], keep)
+  list(X = X, formula = f)
+}
+
+# conditioning values from the response columns of newdata, NaN where NA or absent
+newdata_inputs = function(object, newdata, rows) {
+  m = object$model_properties$masking
+  if(is.null(m) || length(m$resp) == 0) return(NULL)
+  cols = m$responses[m$resp]
+  out = matrix(NaN, length(rows), length(cols))
+  have = intersect(cols, colnames(newdata))
+  if(length(have)) out[, match(have, cols)] = as.matrix(newdata[rows, have, drop = FALSE])
+  out[is.na(out)] = NaN
+  storage.mode(out) = "double"
+  out
+}
+
+check_unconditional = function(object, newdata) {
+  if(is.null(newdata)) return(invisible(NULL))
+  g = newdata_inputs(if(inherits(object, "citodnnBootstrap")) object$models[[1]] else object, newdata, seq_len(nrow(newdata)))
+  if(!is.null(g) && any(!is.na(g))) stop("Prediction and confidence intervals are unconditional: set the response columns of 'newdata' to NA or drop them.", call. = FALSE)
+}
+
+# mmn(): the data of the dnn() term of responses in newdata, NULL when absent (all unknown)
+mmn_given = function(object, newdata) {
+  e = object$model_properties$masking$input_data
+  if(is.null(e) || !all(all.vars(e) %in% names(newdata))) return(NULL)
+  d = eval(e, envir = newdata)
+  if(is.null(colnames(d))) stop("The responses given as input need column names in 'newdata'.", call. = FALSE)
+  d
+}
+
+# predictions from data that holds the responses, with every response input unknown
+unconditional = function(object, d) {
+  if(inherits(object, "citodnnBootstrap")) object = object$models[[1]]
+  m = object$model_properties$masking
+  v = intersect(m$responses[m$resp], colnames(d))
+  if(length(v)) d[, v] = NA
+  d
 }
 
 # NA of a masked column would make model.frame() drop the row, so it passes get_X_Y() as Inf and becomes
@@ -42,6 +162,7 @@ response_names = function(formula, Y) {
 
 get_X_Y_masked = function(formula, X, Y, data, vars) {
   if(is.null(vars)) return(get_X_Y(formula, X, Y, data))
+  if(is.null(X) && is.null(data)) data = stats::get_all_vars(formula)
   if(!is.null(X)) {
     X = to_sentinel(X, vars$pred)
     if(!is.null(Y) && length(vars$resp) > 0) {
@@ -64,14 +185,13 @@ get_X_Y_masked = function(formula, X, Y, data, vars) {
 
 dnn_masking = function(vars, masking, X, Y, formula) {
   resp = if(!is.null(dim(Y)) && !is.null(colnames(Y))) colnames(Y) else all.vars(formula[[2]])
-  overlap = intersect(colnames(X), resp)
-  if(length(overlap) > 0) stop("Response columns are also predictors: ", paste(overlap, collapse = ", "),
-                               ". To give the response as input, name it in 'masking' only.", call. = FALSE)
   r = match(vars$resp, resp)
+  if(anyNA(r)) stop("A response that is a predictor must enter the left-hand side untransformed: ",
+                    paste(vars$resp[is.na(r)], collapse = ", "), call. = FALSE)
   if(length(r) > 0 && length(resp) < 2)
-    stop("The response can be given as input only with several response columns; '.' in 'masking' names the response columns.", call. = FALSE)
+    stop("The response can be a predictor only with several response columns.", call. = FALSE)
   bad = setdiff(vars$pred, colnames(X))
-  if(length(bad) > 0) stop("'masking' names neither a numeric predictor nor a response column: ", paste(bad, collapse = ", "),
+  if(length(bad) > 0) stop("'masking' names no numeric predictor: ", paste(bad, collapse = ", "),
                            ". Factors and transformed terms cannot be masked.", call. = FALSE)
   fac = attr(stats::terms(formula), "factors")
   for(v in vars$pred) {
@@ -84,7 +204,7 @@ dnn_masking = function(vars, masking, X, Y, formula) {
                                  "; mask only predictors that enter as plain terms.", call. = FALSE)
   }
   list(vars = vars, names = vars$pred, responses = resp, pred = match(vars$pred, colnames(X)), resp = sort(r), n_x = ncol(X), n_y = length(resp),
-       rule = deparse1(masking))
+       rule = if(is.null(masking)) NULL else deparse1(masking))
 }
 
 # The loader input: predictors, then the response columns given as input, NaN where the fixed validation
@@ -101,25 +221,6 @@ masked_dnn_X = function(X, Y, masking, val_hidden) {
   R[val_hidden[, k + seq_along(masking$resp), drop = FALSE]] = NaN
   colnames(R) = NULL
   cbind(X, R)
-}
-
-# conditioning values for the response inputs, NaN where not given
-response_input = function(Y, columns, responses, n) {
-  Y = as.matrix(Y)
-  if(nrow(Y) != n) stop("'Y' has ", nrow(Y), " rows, the data ", n, ".", call. = FALSE)
-  if(is.null(colnames(Y))) {
-    if(ncol(Y) != length(columns)) stop("'Y' without column names needs one column per response given as input.", call. = FALSE)
-    colnames(Y) = columns
-  }
-  unknown = setdiff(colnames(Y), responses)
-  if(length(unknown) > 0) stop("'Y' has columns that are no response of the model: ", paste(utils::head(unknown, 5), collapse = ", "), call. = FALSE)
-  have = intersect(columns, colnames(Y))
-  if(length(have) == 0) stop("'Y' holds none of the responses given as input: ", paste(utils::head(columns, 5), collapse = ", "), call. = FALSE)
-  out = matrix(NaN, n, length(columns))
-  out[, match(have, columns)] = Y[, have]
-  out[is.na(out)] = NaN
-  storage.mode(out) = "double"
-  out
 }
 
 # NA in the response becomes NaN: never scored, and unknown where the response is also an input
@@ -184,88 +285,67 @@ MaskedDNN = torch::nn_module(
   }
 )
 
-# cnn(): masking names response columns given as input ('.' = all of them); images are not masked.
-cnn_masking = function(masking, Y) {
-  if(is.null(masking)) return(NULL)
-  responses = response_names(NULL, Y)
-  nm = masking_names(masking)
-  bad = setdiff(nm, c(".", responses))
-  if(length(bad) > 0) stop("'masking' of cnn() names response columns only ('.' = all of them), not: ", paste(bad, collapse = ", "), call. = FALSE)
-  if(length(responses) < 2) stop("The response can be given as input only with several response columns.", call. = FALSE)
-  resp = if("." %in% nm) responses else intersect(nm, responses)
-  list(responses = responses, resp = sort(match(resp, responses)), n_y = length(responses), rule = deparse1(masking))
+dnn_term_vars = function(t, dataList) {
+  if(!identical(t[[1]], as.name("dnn"))) return(character(0))
+  cl = match.call(dnn, t)
+  e = if(!is.null(cl$X)) cl$X else cl$data
+  # data missing from dataList: mmn() reports it later
+  if(!all(all.vars(e) %in% names(dataList))) return(character(0))
+  v = colnames(eval(e, envir = dataList))
+  if(!is.null(cl$formula) && !"." %in% all.vars(cl$formula)) v = intersect(all.vars(cl$formula), v)
+  v
 }
 
-# The convolutional part (and a transfer model) gives the image features; the response columns given as
-# input enter next to them, as values and unknown indicators, the linear layers of the architecture.
-MaskedCNN = torch::nn_module(
-  "CNN",
-  initialize = function(model_properties, masking) {
-    arch = model_properties$architecture
-    lin = vapply(arch, function(l) inherits(l, "linear"), logical(1))
-    if(any(vapply(arch[lin], function(l) isTRUE(l$normalization), logical(1))))
-      stop("Batch normalization in linear layers is not available when the response is given as input.", call. = FALSE)
-    body = model_properties
-    body$architecture = arch[!lin]
-    body$output = NULL
-    self$body = build_cnn(body)
-    self$body$eval()
-    n_feat = torch::with_no_grad(self$body(torch::torch_zeros(c(2L, model_properties$input))))$size(2)
-    self$body$train()
-    self$n_resp = length(masking$resp)
-    d = n_feat + 2L * self$n_resp
-    layers = list()
-    for(l in arch[lin]) {
-      layers = c(layers, torch::nn_linear(d, l$n_neurons, bias = l$bias), get_activation_layer(l$activation))
-      if(l$dropout > 0) layers = c(layers, torch::nn_dropout(l$dropout))
-      d = l$n_neurons
+# mmn(): a dnn() term of responses gives them as input (MLP++). It leaves the formula, and the fusion
+# network gets the responses next to the modalities, hidden at random in training.
+mmn_response_terms = function(rhs, dataList, responses, Y) {
+  terms = flatten_sum(rhs)
+  vars = lapply(terms, dnn_term_vars, dataList = dataList)
+  has = vapply(vars, function(v) any(v %in% responses), logical(1))
+  if(!any(has)) {
+    for(t in terms) if(identical(t[[1]], as.name("dnn"))) {
+      cl = match.call(dnn, t)
+      e = if(!is.null(cl$X)) cl$X else cl$data
+      if(all(all.vars(e) %in% names(dataList))) refuse_copies(data.frame(eval(e, envir = dataList)), Y)
     }
-    self$head = do.call(torch::nn_sequential, c(layers, list(torch::nn_linear(d, model_properties$output))))
-    map = rep(1L, masking$n_y)
-    map[masking$resp] = 1L + seq_len(self$n_resp)
-    self$resp_map = map
-  },
-  forward = function(x, r = NULL, return_embeddings = FALSE, scored = FALSE) {
-    h = self$body(x)
-    if(return_embeddings) return(h)
-    B = h$size(1)
-    if(is.null(r)) r = torch::torch_full(c(B, self$n_resp), NaN, dtype = h$dtype, device = h$device)
-    unknown = torch::torch_isnan(r)
-    if(self$training) unknown = unknown$logical_or(torch::torch_rand(r$shape, device = r$device) < torch::torch_rand(c(B, 1L), device = r$device))
-    out = self$head(torch::torch_cat(list(h, r$nan_to_num(0)$masked_fill(unknown, 0), unknown$to(dtype = h$dtype)), 2L))
-    if(!scored) return(out)
-    s = torch::torch_cat(list(torch::torch_ones(c(B, 1L), dtype = torch::torch_bool(), device = h$device), unknown), 2L)
-    list(pred = out, hidden = s$index_select(2L, torch::torch_tensor(self$resp_map, dtype = torch::torch_long(), device = h$device)))
+    return(NULL)
   }
-)
+  if(length(responses) < 2) stop("The response can be a predictor only with several response columns.", call. = FALSE)
+  for(j in which(has)) if(!all(vars[[j]] %in% responses))
+    stop("A dnn() term with responses must hold responses only, not: ", paste(setdiff(vars[[j]], responses), collapse = ", "), call. = FALSE)
+  if(sum(has) > 1) stop("Give the responses as input in one dnn() term.", call. = FALSE)
+  if(all(has)) stop("mmn() needs a modality besides the responses given as input.", call. = FALSE)
+  j = which(has)
+  cl = match.call(dnn, terms[[j]])
+  expr = if(!is.null(cl$X)) cl$X else cl$data
+  d = eval(expr, envir = dataList)
+  cols = vars[[j]]
+  Ym = as.matrix(Y)
+  same = vapply(cols, function(v) isTRUE(all.equal(as.numeric(d[, v]), as.numeric(Ym[, match(v, responses)]))), logical(1))
+  if(!all(same)) stop("The responses given as input must equal the response: ", paste(cols[!same], collapse = ", "), call. = FALSE)
+  list(rhs = Reduce(function(a, b) call("+", a, b), terms[-j]), columns = cols, data = expr)
+}
 
-# mmn(): masking names modalities (a row with NA or hidden in training switches the modality off),
-# numeric predictors of dnn() terms (hidden cell by cell), and responses given as input ('.' = all).
-mmn_masking = function(masking, rhs, dataList, responses) {
-  if(is.null(masking)) return(NULL)
+# mmn(): masking names modalities ('.' = all of them) and numeric predictors of dnn() terms; responses given
+# as input (a dnn() term of responses) are always masked, naming them as well is allowed.
+mmn_masking = function(masking, rhs, dataList, responses, inputs = NULL) {
+  if(is.null(masking) && is.null(inputs)) return(NULL)
   terms = flatten_sum(rhs)
   names = dedupe_names(vapply(terms, modality_name, character(1)))
-  preds = lapply(terms, function(t) {
-    if(!identical(t[[1]], as.name("dnn"))) return(character(0))
-    cl = match.call(dnn, t)
-    d = eval(if(!is.null(cl$X)) cl$X else cl$data, envir = dataList)
-    v = colnames(d)
-    if(!is.null(cl$formula) && !"." %in% all.vars(cl$formula)) v = intersect(all.vars(cl$formula), v)
-    v
-  })
-  nm = masking_names(masking)
-  resp = if("." %in% nm) responses else intersect(nm, responses)
-  clash = intersect(c(names, unlist(preds)), responses)
-  if(length(intersect(nm, clash)) > 0) stop("'masking' names that are both a response and a modality or predictor: ",
-                                            paste(intersect(nm, clash), collapse = ", "), call. = FALSE)
+  preds = lapply(terms, dnn_term_vars, dataList = dataList)
+  nm = if(is.null(masking)) character(0) else masking_names(masking)
+  bad = setdiff(intersect(nm, responses), inputs$columns)
+  if(length(bad) > 0) stop("'masking' names responses that are no inputs: ", paste(bad, collapse = ", "),
+                           ". To give responses as input, add them as a dnn() term of their own, e.g. + dnn(~ ., data = <responses>).", call. = FALSE)
+  nm = setdiff(nm, responses)
+  if("." %in% nm) nm = union(setdiff(nm, "."), names)
   pred = lapply(preds, function(v) intersect(setdiff(nm, names), v))
-  bad = setdiff(nm, c(".", names, unlist(preds), responses))
+  bad = setdiff(nm, c(names, unlist(preds)))
   if(length(bad) > 0) stop("'masking' names no modality, predictor of a dnn() term or response: ", paste(bad, collapse = ", "),
                            ". Modalities are named by their data: ", paste(names, collapse = ", "), call. = FALSE)
-  if(length(resp) > 0 && length(responses) < 2)
-    stop("The response can be given as input only with several response columns.", call. = FALSE)
   list(masked = names %in% nm, names = names, pred = pred, responses = responses,
-       resp = sort(match(resp, responses)), n_y = length(responses), rule = deparse1(masking))
+       resp = sort(match(inputs$columns, responses)), n_y = length(responses),
+       rule = if(is.null(masking)) NULL else deparse1(masking), input_data = inputs$data)
 }
 
 # column indices of the masked predictors in the model matrix of each dnn() term, from format_input_data()
@@ -380,13 +460,13 @@ observed_cells = function(Y, rows, m) sum(!is.na(as.matrix(Y)[rows, setdiff(seq_
 print_masking = function(m) {
   if(is.null(m)) return(invisible(NULL))
   resp = if(!is.null(m$vars)) m$vars$resp else m$responses[m$resp]
-  cat("Masking ", m$rule, ": hidden at random in training", if(length(resp) > 0)
-      paste0("; responses given as input: ", paste(resp, collapse = ", ")), "\n", sep = "")
+  if(!is.null(m$rule) && (is.null(m$vars) || length(m$vars$pred) > 0)) cat("Masking ", m$rule, ": hidden at random in training\n", sep = "")
+  if(length(resp) > 0) cat("Responses as input, hidden at random in training: ", paste(resp, collapse = ", "), "\n", sep = "")
 }
 
 # PDP and ALE build their grid from the stored data; rows with an unknown masked predictor have no value there
 xai_data = function(model) {
-  d = model$data$data
+  d = unconditional(model, model$data$data)
   v = intersect(model$model_properties$masking$names, colnames(d))
   if(length(v) > 0) d = d[stats::complete.cases(d[, v, drop = FALSE]), , drop = FALSE]
   d
@@ -492,5 +572,5 @@ draw_validation_mask = function(Y, valid, masking, scored = rep(TRUE, ncol(Y))) 
 warn_response_input = function(object) {
   m = object$model_properties$masking
   if(!is.null(m) && length(m$resp) > 0)
-    warning("The responses are also inputs of this model (masking). summary() computes effects and importances with all responses unknown, i.e. for the unconditional prediction, and reports no conditional gain.", call. = FALSE)
+    warning("The responses are also predictors of this model. summary() computes effects and importances with all responses unknown, i.e. for the unconditional prediction, and reports no conditional gain.", call. = FALSE)
 }

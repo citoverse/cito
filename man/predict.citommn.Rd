@@ -11,7 +11,6 @@
   device = NULL,
   batchsize = NULL,
   return_embeddings = FALSE,
-  Y = NULL,
   map = FALSE,
   step = 1L,
   ...
@@ -20,7 +19,11 @@
 \arguments{
 \item{object}{a model created by \code{\link{mmn}}}
 
-\item{newdata}{A list containing the new data for which predictions are to be made. The dimensions of the elements in \code{newdata} should match those of the training data, except for the respective first dimensions which represents the number of samples. If \code{NULL}, the function uses the data the model was trained on.}
+\item{newdata}{A list containing the new data for which predictions are to be made. The dimensions of the elements in \code{newdata} should match those of the training data, except for the respective first dimensions which represents the number of samples. If \code{NULL}, the function uses the data the model was trained on.
+For a model with the responses as input (a \code{dnn()} term of responses), the data of that term in
+\code{newdata} holds the observed responses to condition on, columns matched by name: \code{NA} cells and
+absent columns are unknown and predicted, given cells are returned as \code{NA}. Without it, and with
+\code{newdata = NULL}, every response is predicted from the other inputs alone.}
 
 \item{type}{A character string specifying the type of prediction to be made. Options are:
 \itemize{
@@ -34,10 +37,6 @@
 \item{batchsize}{An integer specifying the number of samples to be processed at the same time. If \code{NULL}, the function uses the same batchsize that was used when training the model. Default is \code{NULL}.}
 
 \item{return_embeddings}{return the embeddings (output of the last hidden layer of the fusion network) instead of the predictions. Default is \code{FALSE}.}
-
-\item{Y}{Only for a model whose \code{masking} gives the response as input: a matrix of the observed
-response values to condition on, columns matched by name; \code{NA} cells are predicted, given cells
-are returned as \code{NA}. \code{NULL} predicts every response from the inputs alone.}
 
 \item{map}{Logical. \code{TRUE} predicts a map, for a model whose inputs all come from
 \code{\link{raster_patches}} (no \code{dnn()} terms): one window per cell of a regular grid over the raster

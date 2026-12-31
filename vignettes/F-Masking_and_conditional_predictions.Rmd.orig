@@ -2,7 +2,7 @@
 title: "Input masking and conditional multi-species predictions"
 author: "Maximilian Pichler"
 date: "`r Sys.Date()`"
-abstract: "Input masking trains one network that predicts from any subset of its inputs. In cito, `masking` hides predictors, modalities or the responses themselves at random during training. Masked predictors can then be missing in training and at prediction time, and a model that receives the responses as masked inputs (MLP++) predicts each species from the environment and from whichever other species were observed at a site. This vignette explains the training scheme, shows conditional predictions for a butterfly community with `dnn()`, and the same for images with `cnn()` and for images plus tabular data with `mmn()`."
+abstract: "Input masking trains one network that predicts from any subset of its inputs. In cito, `masking` hides predictors or modalities at random during training, and responses that are also predictors in the formula are hidden in the same way. Masked predictors can then be missing in training and at prediction time, and a model whose species are predictors of each other (MLP++) predicts each species from the environment and from whichever other species were observed at a site. This vignette explains the training scheme, shows conditional predictions for a butterfly community with `dnn()`, and the same for images, alone and with tabular data, with `mmn()`."
 output:
  rmarkdown::html_vignette:
     toc: true
@@ -37,16 +37,16 @@ torch::torch_manual_seed(42)
 
 ## The training scheme
 
-`masking` is a one-sided formula. It names the inputs that are hidden at random during training:
-predictors (`~ temp + prec`), the response columns (`~ .`), or both (`~ . + temp`). For every row of a
+`masking` is a one-sided formula. It names the predictors that are hidden at random during training
+(`~ temp + prec`, or `~ .` for all numeric predictors). A response that is also a predictor in the model
+formula, `cbind(sp1, sp2, sp3) ~ temp + sp1 + sp2 + sp3`, is hidden at random as well, always. For every row of a
 minibatch, cito draws a rate $p \sim U(0,1)$ and hides every masked input of that row with probability
 $p$. A hidden input enters the network as 0 together with an indicator that is 1 when the value is
 unknown. Because $p$ varies between rows, the network sees every amount of missing information, from
 nothing hidden to everything hidden, and learns to predict from any subset of the masked inputs. `NA`
 in a masked input is treated in the same way as a hidden value, in training and in `predict()`.
 
-When response columns are masked, they are given to the network as inputs as well, and the loss scores
-a response only in the cells where it was hidden. The network therefore never learns to copy an input to
+When the responses are predictors, the loss scores a response only in the cells where it was hidden. The network therefore never learns to copy an input to
 the output; it learns to predict each response from the predictors and from the responses that are
 shown. This is the conditional multilayer perceptron (MLP++).
 
@@ -72,8 +72,9 @@ masked predictor is unknown.
 ## Conditional multi-species predictions with dnn()
 
 The `butterflies` dataset holds the presence and absence of 55 butterfly species at 2609 sites in Great
-Britain, with four environmental covariates. We hold out 600 sites for testing and give all species as
-masked inputs:
+Britain, with four environmental covariates. We hold out 600 sites for testing and make all species
+predictors of each other. With the X/Y interface, response columns in `X` are predictors; with a formula,
+the species are written on both sides (`.` on the right-hand side does not include the responses):
 
 ```{r}
 data(butterflies)
@@ -81,7 +82,7 @@ X = scale(butterflies$env)
 Y = butterflies$PA
 test = sample(nrow(Y), 600)
 
-fit = dnn(X = X[-test, ], Y = Y[-test, ], loss = "bernoulli", masking = ~ .,
+fit = dnn(X = cbind(X, Y)[-test, ], Y = Y[-test, ], loss = "bernoulli",
           hidden = c(100L, 100L), optimizer = "adam", lr = 0.001, epochs = 100L,
           validation = 0.1, early_stopping = 15L, verbose = FALSE, plot = FALSE)
 print(fit)
@@ -90,10 +91,10 @@ print(fit)
 The reported training and validation losses are means over the scored (hidden) cells. They cannot be
 compared with the loss of a model without masking.
 
-`predict()` without `Y` treats all species as unknown and predicts every species from the environment
-alone (the unconditional prediction). `predict(Y = )` conditions on observed species: `NA` marks the
-species to be predicted, and the species given in `Y` come back as `NA`. To predict every species from
-all the others, we set one species at a time to `NA`:
+`predict()` conditions on the species in `newdata`, as on any predictor: `NA` marks the species to be
+predicted, and the species that are given come back as `NA`. Without the species columns (or with all of
+them `NA`) every species is predicted from the environment alone (the unconditional prediction). To
+predict every species from all the others, we set one species at a time to `NA`:
 
 ```{r}
 Ytest = Y[test, ]
@@ -101,7 +102,7 @@ uncond = predict(fit, newdata = X[test, ], type = "response")
 cond = sapply(seq_len(ncol(Ytest)), function(j) {
   Ygiven = Ytest
   Ygiven[, j] = NA
-  predict(fit, newdata = X[test, ], Y = Ygiven, type = "response")[, j]
+  predict(fit, newdata = data.frame(X[test, ], Ygiven), type = "response")[, j]
 })
 
 logloss = function(p, y) {
@@ -134,7 +135,7 @@ and the remaining 45 are predicted from the environment and these ten:
 common = order(-ll$prevalence)[1:10]
 Ygiven = Ytest
 Ygiven[, -common] = NA
-p10 = predict(fit, newdata = X[test, ], Y = Ygiven, type = "response")
+p10 = predict(fit, newdata = data.frame(X[test, ], Ygiven), type = "response")
 mean(logloss(p10[, -common], Ytest[, -common]))
 mean(logloss(uncond[, -common], Ytest[, -common]))
 ```
@@ -142,19 +143,21 @@ mean(logloss(uncond[, -common], Ytest[, -common]))
 Compare the two numbers before you rely on a subset of species: a subset carries less information than
 all other species, and whether it helps for the remaining species has to be checked on held-out sites.
 
-`NA` in a response that is given as input, for example a species that was not surveyed at a site, is
+`NA` in a response that is a predictor, for example a species that was not surveyed at a site, is
 unknown and never scored, so the site stays in the training data.
 
-The methods for fitted models (`fitted()`, `residuals()`, `logLik()`, `simulate()`, prediction intervals
-and the permutation importance of `summary()`) use the unconditional prediction, with all species
-unknown.
+`fitted()`, `residuals()`, `logLik()`, `simulate()` without `newdata`, conditional effects, PDP, ALE and
+the permutation importance of `summary()` use the unconditional prediction, with all species unknown.
+Prediction intervals are unconditional as well and need the species columns of `newdata` to be `NA` or
+absent.
 
-## Images: cnn()
+## Images: mmn()
 
-`cnn(masking = ~ .)` gives the responses to the network next to the image features. They enter after the
-convolutional layers (or after a pretrained model from `transfer()`), and the linear layers combine the
-image features with the observed species. We simulate images whose bright center drives the
-occurrence of six species, with an extra shared latent factor that the image does not show:
+With images, the species become predictors as a `dnn()` term of their own in `mmn()`. The term holds
+the responses only; it is not a subnetwork, the species enter the fusion network next to the image
+features (from the convolutional layers or a pretrained model of `transfer()`), as values and unknown
+indicators. We simulate images whose bright center drives the occurrence of six species, with an extra
+shared latent factor that the image does not show:
 
 ```{r}
 n = 1500
@@ -167,8 +170,8 @@ eta = outer(signal, c(2, -2, 1.5, -1.5, 1, -1)) + outer(latent, rep(1.5, K))
 PA = matrix(rbinom(n * K, 1, plogis(eta)), n, K, dimnames = list(NULL, paste0("sp", 1:K)))
 train = 1:1200
 
-fit_cnn = cnn(img[train, , , , drop = FALSE], PA[train, ],
-              create_architecture(conv(4), linear(16)), loss = "bernoulli", masking = ~ .,
+fit_img = mmn(PA ~ cnn(X = img, architecture = create_architecture(conv(4), linear(16))) + dnn(~ ., data = PA),
+              dataList = list(PA = PA[train, ], img = img[train, , , , drop = FALSE]), loss = "bernoulli",
               optimizer = "adam", lr = 0.01, epochs = 60L, validation = 0.1,
               early_stopping = 10L, verbose = FALSE, plot = FALSE)
 
@@ -179,15 +182,15 @@ plain_cnn = cnn(img[train, , , , drop = FALSE], PA[train, ],
 
 newimg = img[-train, , , , drop = FALSE]
 PAtest = PA[-train, ]
-uncond = predict(fit_cnn, newimg, type = "response")
+uncond = predict(fit_img, newdata = list(img = newimg), type = "response")
 intercept = matrix(colMeans(PA[train, ]), nrow(PAtest), K, byrow = TRUE)
 cond = sapply(1:K, function(j) {
   Ygiven = PAtest
   Ygiven[, j] = NA
-  predict(fit_cnn, newimg, Y = Ygiven, type = "response")[, j]
+  predict(fit_img, newdata = list(img = newimg, PA = Ygiven), type = "response")[, j]
 })
 c(intercept_only = mean(logloss(intercept, PAtest)),
-  cnn_without_masking = mean(logloss(predict(plain_cnn, newimg, type = "response"), PAtest)),
+  image_only = mean(logloss(predict(plain_cnn, newimg, type = "response"), PAtest)),
   unconditional = mean(logloss(uncond, PAtest)), conditional = mean(logloss(cond, PAtest)))
 ```
 
@@ -196,13 +199,13 @@ happened to be hidden, so it should be compared with a model without masking: it
 particular with few rows. The conditional prediction adds the information in the other species that the
 image does not show (here the shared latent factor).
 
-The images themselves are not masked. Masking is not available for `custom` networks or with batch
-normalization in the linear layers.
+The images themselves are not masked here; `masking = ~ img` would hide them as a whole modality.
 
 ## Images and tabular data: mmn()
 
-In `mmn()`, `masking` can name whole modalities, numeric predictors of a `dnn()` term and the
-responses. All masked units of a row share its rate $p$. A hidden modality has its output set to 0 and
+In `mmn()`, `masking` names whole modalities (`.` = all of them) and numeric predictors of a `dnn()`
+term; the species, as a `dnn()` term of responses, are always masked. All masked units of a row share its
+rate $p$. A hidden modality has its output set to 0 and
 an indicator added; a row with any `NA` in a masked modality is unknown. The following model can predict
 with or without the image, with or without `bio1`, and given any subset of the species:
 
@@ -211,9 +214,10 @@ env = data.frame(bio1 = rnorm(n), bio2 = rnorm(n))
 eta = eta + as.matrix(env) %*% matrix(rnorm(2 * K), 2, K)
 PA = matrix(rbinom(n * K, 1, plogis(eta)), n, K, dimnames = list(NULL, paste0("sp", 1:K)))
 
-fit_mmn = mmn(PA ~ dnn(~ ., data = env, hidden = 16L) + cnn(X = img, architecture = create_architecture(conv(4), linear(16))),
+fit_mmn = mmn(PA ~ dnn(~ ., data = env, hidden = 16L) + cnn(X = img, architecture = create_architecture(conv(4), linear(16))) +
+                dnn(~ ., data = PA),
               dataList = list(PA = PA[train, ], env = env[train, ], img = img[train, , , , drop = FALSE]),
-              loss = "bernoulli", masking = ~ . + bio1 + img, optimizer = "adam", lr = 0.01,
+              loss = "bernoulli", masking = ~ bio1 + img, optimizer = "adam", lr = 0.01,
               epochs = 40L, validation = 0.1, early_stopping = 10L, verbose = FALSE, plot = FALSE)
 print(fit_mmn)
 
@@ -227,7 +231,7 @@ c(all_inputs = mean(logloss(both, PAtest)), without_bio1 = mean(logloss(no_bio1,
 
 ## Restrictions
 
-* The response can be given as input only with several response columns, the loss must be elementwise
+* A response can be a predictor only with several response columns, the loss must be elementwise
   (`"mse"`, `"mae"`, `"gaussian"`, `"bernoulli"`, `"poisson"`, `"nbinom"` or a custom function), and
   `weights` are not supported.
 * With `bootstrap`, every replicate draws its own masks; in hyperparameter tuning, a held-out fold is scored on the
@@ -235,5 +239,5 @@ c(all_inputs = mean(logloss(both, PAtest)), without_bio1 = mean(logloss(no_bio1,
 * In `mmn()`, masked predictors are not hidden in the validation rows, and modalities that are loaded
   lazily from files are not masked in validation.
 
-The help pages `?dnn` (section "Input masking and conditional predictions"), `?cnn` and `?mmn` describe
-the details.
+The help pages `?dnn` (section "Input masking and conditional predictions") and `?mmn` describe the
+details.

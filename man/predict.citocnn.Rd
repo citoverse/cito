@@ -11,7 +11,6 @@
   device = NULL,
   batchsize = NULL,
   return_embeddings = FALSE,
-  Y = NULL,
   map = FALSE,
   step = 1L,
   ...
@@ -34,12 +33,6 @@
 \item{batchsize}{An integer specifying the number of samples to be processed at the same time. If \code{NULL}, the function uses the same batchsize that was used when training the model. Default is \code{NULL}.}
 
 \item{return_embeddings}{Return embeddings instead of predictions}
-
-\item{Y}{Only for a model whose \code{masking} gives the response as input: a matrix of the observed
-responses to condition on, one row per sample of \code{newdata}, with \code{NA} where a response is
-unknown. Columns are matched by name (or, without names, are the responses given as input in their
-order). Responses given here are not predicted (\code{NA} in the output). Without \code{Y} all
-responses are unknown and the prediction is unconditional. See the section on masking in \code{\link{cnn}}.}
 
 \item{map}{Logical. \code{TRUE} predicts a map: one window per cell of a regular grid over the whole
 raster of \code{newdata}, which must come from \code{\link{raster_patches}} (\code{NULL} uses the
@@ -79,7 +72,6 @@ within half a window of the raster edge or of a NoData pixel; mask them afterwar
 should not be used.
 The predictions are held in memory: a raster of \code{width x height} pixels gives
 \code{(width / step) x (height / step)} rows, so choose \code{step} for large rasters accordingly.
-With \code{masking}, the responses given as input are unknown everywhere (\code{Y} cannot be given).
 }
 \examples{
 \donttest{

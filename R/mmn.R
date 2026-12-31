@@ -33,8 +33,9 @@
 #'   vector of built-in metrics, or a named list of built-in names and functions \code{function(pred, true)}, see the section on metrics in \code{\link{dnn}}
 #' @param metrics_train if TRUE, the metrics are also computed on the training data, from the minibatch outputs of each epoch
 #' @param checkpoints NULL (default) or checkpoints created with \code{\link{config_checkpoints}}: the training is saved to a folder while it runs and can be resumed with \code{\link{load_checkpoint}} and \code{\link{continue_training}}
-#' @param masking \code{NULL} or a one-sided formula naming the modalities, predictors of \code{dnn()} terms
-#'   and responses (\code{.} = all) that are hidden at random during training, see the sections on masking.
+#' @param masking \code{NULL} or a one-sided formula naming the modalities (\code{.} = all of them) and the
+#'   predictors of \code{dnn()} terms that are hidden at random during training. Responses given as input (a
+#'   \code{dnn()} term of responses) are always masked. See the sections on masking.
 #'
 #' @return An S3 object of class \code{"citommn"} is returned. It is a list containing everything there is to know about the model and its training process.
 #' The list consists of the following attributes:
@@ -99,22 +100,25 @@
 #' single missing pixel switches the whole image off for that row, so fill nodata before. The validation
 #' rows get one mask drawn once from the same scheme (not applied to modalities loaded lazily from files).
 #'
-#' # Masking predictors and the response (conditional multi-species predictions):
+#' # Masking predictors, and the response as input (conditional multi-species predictions):
 #'
-#' \code{masking} can also name numeric predictors of a \code{dnn()} term and response columns (\code{.}
-#' names all of them), and mix them with modalities, e.g.
-#' \code{mmn(Y ~ dnn(~ ., data = env) + cnn(X = s2, ...), masking = ~ . + bio1 + s2)}. All masked units of a
-#' row share its rate \eqn{p}. A masked predictor is hidden cell by cell and enters as 0 plus an unknown
-#' indicator; \code{NA} in it is unknown instead of dropping the row. Response columns named in
-#' \code{masking} are given to the fusion network as inputs, hidden at random, and the loss scores only
-#' the hidden cells: this is the conditional MLP++ of \code{\link{dnn}} with images and other modalities.
-#' \code{predict(..., Y = )} conditions on the observed species (\code{NA} = unknown) and returns the given
-#' cells as \code{NA}; without \code{Y} it predicts every species from the other inputs alone. \code{NA}
-#' responses are allowed in training and never scored. With the response as input the loss must be
-#' elementwise (mse, mae, gaussian, bernoulli, poisson, nbinom or a function), and \code{weights} are not
-#' supported. Validation rows get one fixed response mask; masked predictors are not hidden in validation.
-#' The section on input masking in \code{\link{dnn}} describes the training scheme, the loss that is
-#' reported and how \code{predict(..., Y = )} is used for conditional predictions.
+#' \code{masking} can also name numeric predictors of a \code{dnn()} term (\code{.} names all modalities), and
+#' mix them with modalities, e.g. \code{mmn(Y ~ dnn(~ ., data = env) + cnn(X = s2, ...), masking = ~ bio1 + s2)}.
+#' All masked units of a row share its rate \eqn{p}. A masked predictor is hidden cell by cell and enters as 0
+#' plus an unknown indicator; \code{NA} in it is unknown instead of dropping the row.
+#'
+#' The responses become inputs as a \code{dnn()} term of their own:
+#' \code{mmn(Y ~ cnn(X = s2, ...) + dnn(~ ., data = env) + dnn(~ ., data = Y), dataList = list(Y = Y, ...))}.
+#' This is the conditional MLP++ of \code{\link{dnn}} with images and other modalities. The term must hold
+#' responses only (columns matched by name, equal to the response); it is not a subnetwork, its responses go to
+#' the fusion network as values and unknown indicators, are always hidden at random (naming them in
+#' \code{masking} as well is allowed), and the loss scores them only in the hidden cells. \code{predict()}
+#' conditions on the data of that term in \code{newdata} (\code{NA} = unknown) and returns the given cells as
+#' \code{NA}; without it, it predicts every species from the other inputs alone. \code{NA} responses are
+#' allowed in training and never scored. With the response as input the loss must be elementwise (mse, mae,
+#' gaussian, bernoulli, poisson, nbinom or a function), and \code{weights} are not supported. Validation rows
+#' get one fixed response mask; masked predictors are not hidden in validation. The section on input masking in
+#' \code{\link{dnn}} describes the training scheme, the loss that is reported and conditional predictions.
 #'
 #' @import checkmate
 #' @example /inst/examples/mmn-example.R
@@ -211,7 +215,14 @@ mmn <- function(formula,
   if(!is.null(weights))
     weights <- matrix(weights, nrow = if(is.null(nrow(Y))) length(Y) else nrow(Y))
   checkmate::assert(checkmate::checkNull(masking), checkmate::checkFormula(masking))
-  masking <- mmn_masking(masking, formula[[3]], dataList, response_names(NULL, Y))
+  old_formula <- formula
+  inputs <- mmn_response_terms(formula[[3]], dataList, response_names(NULL, Y), Y)
+  if(!is.null(inputs)) {
+    f <- stats::formula(formula)
+    f[[3]] <- inputs$rhs
+    formula <- stats::terms(f)
+  }
+  masking <- mmn_masking(masking, formula[[3]], dataList, response_names(NULL, Y), inputs)
   if(length(masking$resp) > 0) {
     loss_obj <- response_input_loss(loss, Y, custom_parameters, baseloss, weights)
   } else {
@@ -304,6 +315,7 @@ mmn <- function(formula,
   out$version = "1.3"
   out$call <- match.call()
   out$call$formula <- formula
+  out$old_formula <- old_formula
   out$loss <- loss_obj
   out$data <- list(dataList=dataList, weights = weights) # weights stored for continue_training() and summary()
   if(length(validation) > 1 || validation != 0) out$data <- append(out$data, list(validation = valid))
@@ -325,6 +337,10 @@ mmn <- function(formula,
 #'
 #' @param object a model created by \code{\link{mmn}}
 #' @param newdata A list containing the new data for which predictions are to be made. The dimensions of the elements in \code{newdata} should match those of the training data, except for the respective first dimensions which represents the number of samples. If \code{NULL}, the function uses the data the model was trained on.
+#'   For a model with the responses as input (a \code{dnn()} term of responses), the data of that term in
+#'   \code{newdata} holds the observed responses to condition on, columns matched by name: \code{NA} cells and
+#'   absent columns are unknown and predicted, given cells are returned as \code{NA}. Without it, and with
+#'   \code{newdata = NULL}, every response is predicted from the other inputs alone.
 #' @param type A character string specifying the type of prediction to be made. Options are:
 #' \itemize{
 #'   \item \code{"link"}: Scale of the linear predictor.
@@ -334,9 +350,6 @@ mmn <- function(formula,
 #' @param device Device to be used for making predictions. Options are "cpu", "cuda", and "mps". If \code{NULL}, the function uses the same device that was used when training the model. Default is \code{NULL}.
 #' @param batchsize An integer specifying the number of samples to be processed at the same time. If \code{NULL}, the function uses the same batchsize that was used when training the model. Default is \code{NULL}.
 #' @param return_embeddings return the embeddings (output of the last hidden layer of the fusion network) instead of the predictions. Default is \code{FALSE}.
-#' @param Y Only for a model whose \code{masking} gives the response as input: a matrix of the observed
-#'   response values to condition on, columns matched by name; \code{NA} cells are predicted, given cells
-#'   are returned as \code{NA}. \code{NULL} predicts every response from the inputs alone.
 #' @param map Logical. \code{TRUE} predicts a map, for a model whose inputs all come from
 #'   \code{\link{raster_patches}} (no \code{dnn()} terms): one window per cell of a regular grid over the raster
 #'   of the first input, cut from every input at the same coordinates with that input's raster, window size
@@ -356,7 +369,6 @@ predict.citommn <- function(object,
                             device = NULL,
                             batchsize = NULL,
                             return_embeddings = FALSE,
-                            Y = NULL,
                             map = FALSE,
                             step = 1L,
                             ...) {
@@ -368,7 +380,6 @@ predict.citommn <- function(object,
   object <- check_model(object)
 
   if(map) {
-    if(!is.null(Y)) stop("'Y' cannot be given with map = TRUE.", call. = FALSE)
     if(is.null(newdata)) newdata <- object$data$dataList
   }
 
@@ -405,9 +416,11 @@ predict.citommn <- function(object,
     }
   }
 
+  given_data <- NULL
   if(is.null(newdata)){
     newdata <- format_input_data(formula = object$call$formula[[3]], dataList = object$data$dataList, object$model_properties$masking)
   } else {
+    given_data <- mmn_given(object, newdata)
     newdata <- format_input_data(formula = object$call$formula[[3]], dataList = newdata, object$model_properties$masking)
     if(map) {
       if(!all(vapply(newdata, inherits, logical(1), "citoraster")))
@@ -424,12 +437,15 @@ predict.citommn <- function(object,
   from_folder = any(vapply(newdata, lazy_input, logical(1)))
   newdata <- lapply(newdata, expand_input)
   m <- object$model_properties$masking
-  if(!is.null(Y) && length(m$resp) == 0) stop("'Y' needs a model whose 'masking' gives the response as input.", call. = FALSE)
   given <- NULL
   if(length(m$resp) > 0) {
     n <- input_rows(newdata[[1]])
-    columns <- m$responses[m$resp]
-    given <- if(is.null(Y)) matrix(NaN, n, length(columns)) else response_input(Y, columns, m$responses, n)
+    given <- matrix(NaN, n, length(m$resp))
+    if(!is.null(given_data) && !map) {
+      if(nrow(given_data) != n) stop("The responses in 'newdata' have ", nrow(given_data), " rows, the other inputs ", n, ".", call. = FALSE)
+      given <- newdata_inputs(object, given_data, seq_len(n))
+      if(n > 0 && all(!is.na(given))) warning("Every response input is given in 'newdata', so these responses are not predicted; set the cells to predict to NA.", call. = FALSE)
+    }
     newdata <- c(newdata, list(torch::torch_tensor(given, dtype = torch::torch_float32())))
   }
 
@@ -453,7 +469,7 @@ predict.citommn <- function(object,
     if(!is.null(object$loss$responses)) {
       colnames(pred) <- object$loss$responses
     }
-    # a response given in Y is not predicted
+    # a response given in newdata is not predicted
     if(!is.null(given)) pred[, m$resp][!is.na(given)] <- NA
     if(type == "class") pred <- class_prediction(object$loss, pred)
   }
@@ -472,7 +488,10 @@ predict.citommn <- function(object,
 #' @export
 print.citommn <- function(x, ...){
   x <- check_model(x)
-  print(x$call)
+  call <- x$call
+  # the stored formula has no term of responses, they enter from the response
+  if(length(x$model_properties$masking$resp) > 0) call$formula <- stats::formula(x$old_formula)
+  print(call)
   print_masking(x$model_properties$masking)
   print(x$net)
   print_metrics(x$metrics, used_epoch(x))
@@ -495,7 +514,7 @@ print.citommn <- function(x, ...){
 #' of different kinds. The standard deviation across permutations is reported beside the estimate,
 #' because a stream that contributes little can come out negative by chance.
 #'
-#' For a model whose responses are also inputs (\code{masking}), \code{summary()} gives a warning: the
+#' For a model with the responses as input (a \code{dnn()} term of responses), \code{summary()} gives a warning: the
 #' importance is computed with every response unknown, i.e. for the unconditional prediction.
 #'
 #' @return An object of class \code{"summary.citommn"} holding one row per data stream with the

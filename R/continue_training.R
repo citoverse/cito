@@ -63,6 +63,12 @@ continue_training.citodnn <- function(model,
   }
 
   if(!is.null(X) & is.null(Y)) stop("Y missing.")
+  xy <- xy_response_inputs(X, Y)
+  if(!is.null(xy)) {
+    data <- xy$data
+    X <- NULL
+    Y <- NULL
+  }
 
   # weights: an explicitly supplied 'weights' argument takes precedence; otherwise
   # reuse the weights stored during the original training when continuing on the
@@ -75,6 +81,8 @@ continue_training.citodnn <- function(model,
   X = tmp_data$X
   Y = tmp_data$Y
   Z = tmp_data$Z
+  inputs = model$model_properties$masking$vars$resp
+  if(length(inputs) > 0) X = strip_inputs(X, tmp_data$formula, inputs)$X
   if(!is.null(Z)) Z = embedding_codes(model, tmp_data$data)
   data = tmp_data$data
   X_r = X
@@ -264,7 +272,6 @@ continue_training.citocnn <- function(model,
   X_r = X
   Y_r = Y
   weights_r = weights
-  m <- model$model_properties$masking
   model$loss <- na_loss(model$loss, as.matrix(Y))
   Y <- format_Y_na(model$loss, Y)
 
@@ -306,23 +313,9 @@ continue_training.citocnn <- function(model,
     }
   }
 
-  resp_in <- NULL
-  if(!is.null(m)) {
-    rh <- model$data$resp_hidden
-    if(new_validation_split || is.null(rh) || !identical(valid, model$data$validation)) {
-      vm <- response_validation_mask(Y_r, valid, m)
-      valid <- vm$valid
-      rh <- vm$mask
-    }
-    resp_in <- response_input_tensor(Y_r, m, rh)
-    model$data$resp_hidden <- rh
-    model$data$validation <- valid
-    set_response_eval_scale(model)
-  }
-
   nw <- if(is.null(model$training_properties$num_workers)) 0L else model$training_properties$num_workers
   nt <- if(is.null(model$training_properties$num_threads)) 4L else model$training_properties$num_threads
-  dls <- build_loaders(c(list(X), resp_in), Y, weights = weights, valid = valid, batch_size = bs, shuffle = sh,
+  dls <- build_loaders(list(X), Y, weights = weights, valid = valid, batch_size = bs, shuffle = sh,
                        from_folder = from_folder, data_augmentation = model$training_properties$data_augmentation,
                        num_workers = nw, num_threads = nt)
   train_dl <- dls$train_dl

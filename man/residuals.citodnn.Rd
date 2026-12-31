@@ -66,7 +66,7 @@ Cells with \code{NA} in the response give \code{NA} residuals and are left out o
 cell with zero trials has no observed proportion, so its residual is \code{NaN}. With several binomial responses, \code{size}
 is a vector (the same number of trials for all responses of a row) or a matrix with one column per response.
 
-For a model whose responses are also inputs (\code{masking}), all methods use the unconditional prediction, with every
+For a model whose responses are also predictors (MLP++), all methods use the unconditional prediction, with every
 response unknown.
 }
 \examples{

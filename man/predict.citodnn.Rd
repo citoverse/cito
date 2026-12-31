@@ -14,7 +14,6 @@
   return_embeddings = FALSE,
   interval = c("none", "confidence", "prediction"),
   level = 0.95,
-  Y = NULL,
   ...
 )
 
@@ -28,14 +27,13 @@
   interval = c("none", "confidence", "prediction"),
   level = 0.95,
   nsim = NULL,
-  Y = NULL,
   ...
 )
 }
 \arguments{
 \item{object}{a model created by \code{\link{dnn}}}
 
-\item{newdata}{new data for predictions. Rows with \code{NA} in a predictor that is not masked give a row of \code{NA} in the output, so the output has one row per row of \code{newdata}}
+\item{newdata}{new data for predictions. Rows with \code{NA} in a predictor that is not masked give a row of \code{NA} in the output, so the output has one row per row of \code{newdata}. For a model whose responses are also predictors (MLP++), the response columns of \code{newdata} are the observed values to condition on: \code{NA} cells and absent columns are unknown and predicted, given cells are returned as \code{NA}. Without \code{newdata} every response is predicted unconditionally}
 
 \item{type}{type of predictions. The default is on the scale of the linear predictor, "response" is on the scale of the response, and "class" returns class predictions: the most probable class for cross-entropy, multinomial and clogit, and the response probability thresholded at 0.5 for binomial, bernoulli and mvp. Not available for losses without classes (mse, mae, gaussian, poisson, nbinom)}
 
@@ -48,12 +46,6 @@
 \item{interval}{"confidence" (bootstrapped models only) gives quantiles of the predictions of the bootstrap replicates; "prediction" gives an interval for a new observation and requires a loss that corresponds to a likelihood with a continuous or count response ("gaussian", "poisson" or "nbinom"). Without bootstrap, the prediction interval consists of the quantiles of the fitted response distribution and ignores the uncertainty of the network; with bootstrap, of draws pooled over the replicates. Intervals are on the response scale, \code{type} and \code{reduce} are then ignored}
 
 \item{level}{coverage of the interval}
-
-\item{Y}{Only for a model whose \code{masking} gives the response as input: a matrix of the observed
-response values to condition on, columns matched by name; \code{NA} cells are predicted, given cells
-are returned as \code{NA}. \code{NULL} predicts every response from the predictors alone. For a
-bootstrapped model, every replicate conditions on \code{Y} and the conditional predictions are aggregated.
-\code{Y} cannot be combined with \code{interval}: intervals are unconditional.}
 
 \item{...}{additional arguments}
 

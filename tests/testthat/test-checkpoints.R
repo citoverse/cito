@@ -43,10 +43,10 @@ testthat::test_that("dnn with responses as inputs: the masks drawn after a resum
   testthat::skip_on_cran()
   skip_if_no_torch()
   set.seed(2)
-  X = matrix(rnorm(300), 100, 3)
-  Y = matrix(rbinom(400, 1, 0.5), 100, 4)
+  X = matrix(rnorm(300), 100, 3, dimnames = list(NULL, paste0("x", 1:3)))
+  Y = matrix(rbinom(400, 1, 0.5), 100, 4, dimnames = list(NULL, paste0("y", 1:4)))
   expect_resume_identical(function(checkpoints, epochs, hooks = NULL) {
-    dnn(X = X, Y = Y, loss = "bernoulli", masking = ~ ., epochs = epochs, validation = 0.2,
+    dnn(X = cbind(X, Y), Y = Y, loss = "bernoulli", epochs = epochs, validation = 0.2,
         hooks = hooks, checkpoints = checkpoints, plot = FALSE, verbose = FALSE)
   })
 })
@@ -124,11 +124,11 @@ testthat::test_that("after continue_training() with new data the checkpoint hold
   path = tempfile("cito-ckpt")
   on.exit(unlink(path, recursive = TRUE))
   set.seed(4)
-  X = matrix(rnorm(300), 100, 3)
-  Y = matrix(rbinom(400, 1, 0.5), 100, 4)
-  fit = dnn(X = X, Y = Y, loss = "bernoulli", masking = ~ ., epochs = 3L, validation = 0.2,
+  X = matrix(rnorm(300), 100, 3, dimnames = list(NULL, paste0("x", 1:3)))
+  Y = matrix(rbinom(400, 1, 0.5), 100, 4, dimnames = list(NULL, paste0("y", 1:4)))
+  fit = dnn(X = cbind(X, Y), Y = Y, loss = "bernoulli", epochs = 3L, validation = 0.2,
             checkpoints = config_checkpoints(path), plot = FALSE, verbose = FALSE)
-  fit = continue_training(fit, X = X[1:60, ], Y = Y[1:60, ], epochs = 2L)
+  fit = continue_training(fit, X = cbind(X, Y)[1:60, ], Y = Y[1:60, ], epochs = 2L)
   ck = load_checkpoint(path)
   expect_equal(nrow(ck$data$X), 60L)
   expect_equal(nrow(ck$data$val_hidden), 60L)

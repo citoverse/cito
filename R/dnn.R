@@ -41,8 +41,9 @@
 #'   vector of built-in metrics, or a named list of built-in names and functions \code{function(pred, true)}, see the section on metrics
 #' @param metrics_train if TRUE, the metrics are also computed on the training data, from the minibatch outputs of each epoch
 #' @param checkpoints NULL (default) or checkpoints created with \code{\link{config_checkpoints}}: the training is saved to a folder while it runs and can be resumed with \code{\link{load_checkpoint}} and \code{\link{continue_training}}
-#' @param masking \code{NULL} or a one-sided formula naming the inputs that are hidden at random during
-#'   training, see the section on input masking.
+#' @param masking \code{NULL} or a one-sided formula naming the predictors that are hidden at random during
+#'   training (\code{.} = all numeric predictors that enter only as plain terms). Responses that are also predictors in \code{formula} are
+#'   always masked. See the section on input masking.
 #'
 #' @section How neural networks work:
 #' In Multilayer Perceptron (MLP) networks, each neuron is connected to every neuron in the previous layer and every neuron in the subsequent layer. The value of each neuron is computed using a weighted sum of the outputs from the previous layer, followed by the application of an activation function. Specifically, the value of a neuron is calculated as the weighted sum of the outputs of the neurons in the previous layer, combined with a bias term. This sum is then passed through an activation function, which introduces non-linearity into the network. The calculated value of each neuron becomes the input for the neurons in the next layer, and the process continues until the output layer is reached. The choice of activation function and the specific weight values determine the network's ability to learn and approximate complex relationships between inputs and outputs.
@@ -279,8 +280,9 @@
 #' predictions, where some responses are observed at a site and the others are predicted given them
 #' (e.g. species that were recorded at a site inform the prediction of the species that were not
 #' surveyed). \code{masking} is a one-sided formula with names and \code{+} only: \code{masking = ~ temp + prec}
-#' masks two predictors, \code{masking = ~ .} gives all response columns as inputs, and
-#' \code{masking = ~ . + temp} does both.
+#' masks two predictors and \code{masking = ~ .} all numeric predictors that enter only as plain terms. A response
+#' that is also a predictor in the formula, \code{dnn(cbind(sp1, sp2, sp3) ~ temp + sp1 + sp2 + sp3)}, is
+#' given to the network as input and always masked (see below).
 #'
 #' ## The training scheme
 #'
@@ -304,45 +306,53 @@
 #'
 #' ## The response as input (MLP++, conditional multi-species predictions)
 #'
-#' Response columns named in \code{masking} are additionally given to the network as inputs, hidden at
-#' random by the same scheme. The loss scores a response column only in the cells where it was hidden:
-#' the network never learns to copy an input to the output, but learns to predict each response from the
-#' predictors and from whatever subset of the other responses is shown. For a site x species matrix,
-#' \code{dnn(X = env, Y = Y, loss = "bernoulli", masking = ~ .)} fits this conditional multilayer
-#' perceptron (MLP++). Responses not named in \code{masking} are no inputs and are scored in every row.
+#' Responses that also appear on the right-hand side of the formula are given to the network as inputs and
+#' are always hidden at random by the same scheme; naming them in \code{masking} as well is allowed and changes
+#' nothing. The loss scores such a response only in the cells where it was hidden: the network never learns to
+#' copy an input to the output, but learns to predict each response from the predictors and from whatever
+#' subset of the other responses is shown. This is the conditional multilayer perceptron (MLP++):
+#' \code{dnn(cbind(sp1, sp2, sp3) ~ temp + prec + sp1 + sp2 + sp3, data = d, loss = "bernoulli")}. With the
+#' X/Y interface, response columns in \code{X} (matched by name, equal to those in \code{Y}) do the same:
+#' \code{dnn(X = cbind(env, Y), Y = Y, loss = "bernoulli")}. \code{.} on the right-hand side does not include
+#' the responses (as in \code{lm()}), so they are named explicitly, and a response must enter as a plain term.
+#' Responses that are no predictors are scored in every row.
 #' The reported training and validation loss is the mean over the scored cells (in validation pooled
 #' over the whole validation set), so it is not comparable with the loss of a model without masking.
 #'
-#' \code{predict(fit, Y = Ycond)} conditions on observed responses: \code{Ycond} has one row per row of
-#' \code{newdata} and holds the observed values, with \code{NA} for the responses that are to be
-#' predicted. Responses given in \code{Ycond} are not predicted and are returned as \code{NA}.
-#' \code{predict(fit)} without \code{Y} treats all responses as unknown and predicts every response from
-#' the predictors alone (the unconditional prediction, which the network learned from the rows in which all
-#' responses were hidden). To predict every species given all others, call \code{predict()} once per
-#' species with that species set to \code{NA} in \code{Y}.
+#' \code{predict(fit, newdata)} conditions on the responses in \code{newdata}, as on any predictor: the
+#' observed values are given, \code{NA} cells and absent columns are unknown and predicted. Responses given in
+#' \code{newdata} are not predicted and are returned as \code{NA}; if every one is given, \code{predict()}
+#' warns. \code{predict(fit)} without \code{newdata}, and \code{newdata} without the response columns, treat
+#' all responses as unknown and predict every response from the predictors alone (the unconditional
+#' prediction, which the network learned from the rows in which all responses were hidden). To predict every
+#' species given all others, call \code{predict()} once per species with that species set to \code{NA} in
+#' \code{newdata}.
 #'
 #' \code{NA} in a response column given as input (a species not surveyed at a site) is unknown and never
 #' scored, so the row is kept; a response column that is \code{NA} in every row stops with an error.
 #' \code{NA} in other response columns is not scored either (see "Missing values").
 #'
 #' The methods for fitted models use the unconditional prediction: \code{fitted()}, \code{residuals()},
-#' \code{logLik()}, \code{simulate()} and prediction intervals are computed with all responses unknown,
-#' and \code{logLik()} sums over the observed cells only. Permutation importance (\code{summary()}) is
-#' computed with all responses unknown and on the observed cells.
+#' \code{logLik()} and \code{simulate()} without \code{newdata} are computed with all responses unknown, and
+#' \code{logLik()} sums over the observed cells only. Prediction intervals are unconditional and need the
+#' response columns of \code{newdata} to be \code{NA} or absent. \code{\link{conditionalEffects}},
+#' \code{\link{PDP}}, \code{\link{ALE}} and permutation importance (\code{summary()}) set the responses to
+#' unknown, also in data given to them, and refer to the unconditional prediction.
 #'
-#' Restrictions: the response can be given as input only with several response columns, the loss must
+#' Restrictions: a response can be a predictor only with several response columns, the loss must
 #' be elementwise (\code{"mse"}, \code{"mae"}, \code{"gaussian"}, \code{"bernoulli"}, \code{"poisson"},
-#' \code{"nbinom"} or a custom function), and \code{weights} are not supported.
+#' \code{"nbinom"} or a custom function), and \code{weights} are not supported. \code{fe()} is not available with masking.
 #'
 #' Bootstrap and tuning: every bootstrap replicate is a model of its own and draws its own random masks;
-#' \code{predict(Y = )} on a bootstrapped model conditions every replicate on \code{Y} and aggregates the
-#' conditional predictions. In hyperparameter tuning, a held-out fold is scored like the validation set: each
-#' row gets one random mask from the training scheme, the visible responses are given to \code{predict()}, and
-#' the loss is summed over the hidden cells. \code{summary()} warns that the responses are also inputs: its
-#' effects and importances refer to the unconditional prediction.
+#' \code{predict(newdata = )} on a bootstrapped model conditions every replicate on the responses in
+#' \code{newdata} and aggregates the conditional predictions. In hyperparameter tuning, a held-out fold is
+#' scored like the validation set: each row gets one random mask from the training scheme, the visible
+#' responses are given to \code{predict()}, and the loss is summed over the hidden cells. \code{summary()}
+#' warns that the responses are also predictors: its effects and importances refer to the unconditional
+#' prediction.
 #'
-#' For images use \code{cnn(masking = ~ .)}, and for
-#' images together with tabular data \code{mmn(masking = )}, which can also hide whole modalities.
+#' For images, alone or with tabular data, use \code{\link{mmn}} with the responses as a \code{dnn()} term;
+#' \code{mmn(masking = )} can also hide whole modalities.
 #'
 #' @return An S3 object of class \code{"citodnn"} is returned. It is a list containing everything there is to know about the model and its training process.
 #' The list consists of the following attributes:
@@ -455,6 +465,14 @@ dnn <- function(formula = NULL,
   device <- check_device(device)
 
 
+  xy = xy_response_inputs(X, Y)
+  if(!is.null(xy)) {
+    formula = xy$formula
+    data = xy$data
+    X = NULL
+    Y = NULL
+  }
+
   # model.matrix() drops rows with NAs, weights and the blocking variable follow them by the row names of the data in get_X_Y()
   if(!is.null(weights) || !is.null(bootstrap_blocking_variable)) {
     row_names = rownames(if(!is.null(data)) data.frame(data) else if(is.null(X)) stats::get_all_vars(formula) else if(is.null(Y)) data.frame(X) else cbind(data.frame(Y), data.frame(X)))
@@ -467,9 +485,13 @@ dnn <- function(formula = NULL,
   if(is.character(loss)) loss <- match.arg(loss)
   metrics = check_metrics(metrics, loss)
   responses = response_names(formula, Y)
-  mask_vars = if(is.null(masking)) NULL else masked_vars(masking, responses)
+  inputs = response_inputs(formula, responses, data)
+  mask_vars = masked_vars(masking, responses, inputs, function()
+    if(is.null(formula)) colnames(X)[vapply(seq_len(NCOL(X)), function(j) is.numeric(X[, j]), logical(1))]
+    else plain_predictors(formula, if(is.null(data)) stats::get_all_vars(formula) else data.frame(data)))
   # several responses and an elementwise loss: NA cells are not scored, the row stays (rows with NA predictors are removed)
-  keep_vars = if(length(responses) > 1 && elementwise_loss(loss)) list(pred = mask_vars$pred, resp = responses) else mask_vars
+  keep_vars = if(length(responses) > 1 && elementwise_loss(loss)) list(pred = c(mask_vars$pred, inputs), resp = responses)
+              else if(!is.null(mask_vars)) list(pred = c(mask_vars$pred, inputs), resp = inputs)
   n_rows = if(!is.null(data)) nrow(data) else if(!is.null(X)) NROW(X) else NA
 
   tmp_data = get_X_Y_masked(formula, X, Y, data, keep_vars)
@@ -483,6 +505,11 @@ dnn <- function(formula = NULL,
   Z_formula = tmp_data$Z_terms
   #FE_formula = tmp_data$FE_terms
   data = tmp_data$data
+  if(length(inputs) > 0) {
+    stripped = strip_inputs(X, formula, inputs)
+    X = stripped$X
+    formula = stripped$formula
+  }
 
   if(!is.null(weights)) {
     weights = weights[rownames(X),,drop=FALSE]
@@ -504,6 +531,8 @@ dnn <- function(formula = NULL,
   }
 
   if(!is.null(tmp_data$fe) && (!is.null(custom) || is.null(Y))) stop("fe() is not supported with custom or inside mmn().")
+  # MaskedDNN reorders the input columns, which the column indices of fe() do not follow
+  if(!is.null(tmp_data$fe) && !is.null(mask_vars)) stop("fe() is not available with masking or with responses as predictors.", call. = FALSE)
   if(!is.null(custom)) custom = check_custom(custom, Z_args = embeddings$args, in_mmn = is.null(Y))
 
   # Only return the model properties if no Y specified (Used in mmn())
@@ -524,7 +553,7 @@ dnn <- function(formula = NULL,
   if(!is.na(n_rows) && nrow(X) < n_rows) message(n_rows - nrow(X), " of ", n_rows, " rows contain NA and were removed.")
   # bootstrap replicates and tuning folds are dnn() calls of their own and draw their own masks
   masking_formula = masking
-  if(!is.null(masking)) masking = dnn_masking(mask_vars, masking, X, Y, formula)
+  if(!is.null(mask_vars)) masking = dnn_masking(mask_vars, masking, X, Y, formula)
   if(!is.null(masking) && length(masking$resp) > 0) {
     loss_obj <- response_input_loss(loss, Y, custom_parameters, baseloss, weights)
   } else {
@@ -662,6 +691,7 @@ dnn <- function(formula = NULL,
     # conditional effects are calculated here so that summary(), ALE() and the importances
     # are available without a second pass over the data; the rows are capped so that this
     # stays cheap on large data (see ce_subsample)
+    if(ncol(out$data$X) == 0) ce = FALSE
     if(!isFALSE(ce)) {
       subsample = ce_subsample(ce, nrow(out$data$X), ncol(out$data$X), model_properties$output)
       if(is.na(subsample)) {
@@ -795,7 +825,10 @@ dnn <- function(formula = NULL,
 #' @export
 print.citodnn <- function(x,...){
   x <- check_model(x)
-  print(x$call)
+  call = x$call
+  # the stored formula has no response inputs, they enter from the response
+  if(length(x$model_properties$masking$resp) > 0 && is.null(call$X)) call$formula = x$old_formula
+  print(call)
   print_masking(x$model_properties$masking)
   print(x$net)
   print_metrics(x$metrics, used_epoch(x))
@@ -834,7 +867,7 @@ print.citodnnBootstrap <- function(x,...){
 #' cell with zero trials has no observed proportion, so its residual is \code{NaN}. With several binomial responses, \code{size}
 #' is a vector (the same number of trials for all responses of a row) or a matrix with one column per response.
 #'
-#' For a model whose responses are also inputs (\code{masking}), all methods use the unconditional prediction, with every
+#' For a model whose responses are also predictors (MLP++), all methods use the unconditional prediction, with every
 #' response unknown.
 #'
 #' @param object a model created by \code{\link{dnn}}, for \code{residuals()} and \code{fitted()} also by \code{\link{mmn}}
@@ -923,7 +956,7 @@ simulate.citodnn = function(object, nsim = 1, seed = NULL, newdata = NULL, size 
 simulate.citodnnBootstrap = function(object, nsim = 1, seed = NULL, newdata = NULL, size = NULL, ...) {
   if(!is.null(seed)) set.seed(seed)
   if(is.null(newdata)) {
-    newdata = object$data$data
+    newdata = unconditional(object, object$data$data)
     size = trials(object)
   }
   models = converged_models(object)
@@ -954,7 +987,7 @@ simulations = function(sims) {
 #'
 #' Average conditional effects (ACE) are similar to marginal effects and approximate linear effects, i.e. their interpretation is similar to the coefficients in a linear regression model.
 #'
-#' For a model whose responses are also inputs (\code{masking = ~ .}), \code{summary()} gives a warning: effects and importances are computed with every response unknown, i.e. for the unconditional prediction, and no conditional gain is reported.
+#' For a model whose responses are also predictors (MLP++, see the section on input masking in \code{\link{dnn}}), \code{summary()} gives a warning: effects and importances are computed with every response unknown, i.e. for the unconditional prediction, and no conditional gain is reported.
 #'
 #' The standard deviation of the ACE quantifies the non-linearity of a feature effect: higher values indicate stronger non-linearities.
 #'
@@ -1273,7 +1306,7 @@ coef.citodnnBootstrap <- function(object, ...) {
 #' Predict from a fitted dnn model
 #'
 #' @param object a model created by \code{\link{dnn}}
-#' @param newdata new data for predictions. Rows with \code{NA} in a predictor that is not masked give a row of \code{NA} in the output, so the output has one row per row of \code{newdata}
+#' @param newdata new data for predictions. Rows with \code{NA} in a predictor that is not masked give a row of \code{NA} in the output, so the output has one row per row of \code{newdata}. For a model whose responses are also predictors (MLP++), the response columns of \code{newdata} are the observed values to condition on: \code{NA} cells and absent columns are unknown and predicted, given cells are returned as \code{NA}. Without \code{newdata} every response is predicted unconditionally
 #' @param type type of predictions. The default is on the scale of the linear predictor, "response" is on the scale of the response, and "class" returns class predictions: the most probable class for cross-entropy, multinomial and clogit, and the response probability thresholded at 0.5 for binomial, bernoulli and mvp. Not available for losses without classes (mse, mae, gaussian, poisson, nbinom)
 #' @param device device on which network should be trained on.
 #' @param batchsize number of samples that are predicted at the same time
@@ -1282,11 +1315,6 @@ coef.citodnnBootstrap <- function(object, ...) {
 #' @param interval "confidence" (bootstrapped models only) gives quantiles of the predictions of the bootstrap replicates; "prediction" gives an interval for a new observation and requires a loss that corresponds to a likelihood with a continuous or count response ("gaussian", "poisson" or "nbinom"). Without bootstrap, the prediction interval consists of the quantiles of the fitted response distribution and ignores the uncertainty of the network; with bootstrap, of draws pooled over the replicates. Intervals are on the response scale, \code{type} and \code{reduce} are then ignored
 #' @param level coverage of the interval
 #' @param nsim draws per bootstrap replicate for \code{interval = "prediction"}, by default so that there are at least 1000 draws in total. The pooled draws are held in memory at once, n x responses x (replicates x nsim) values
-#' @param Y Only for a model whose \code{masking} gives the response as input: a matrix of the observed
-#'   response values to condition on, columns matched by name; \code{NA} cells are predicted, given cells
-#'   are returned as \code{NA}. \code{NULL} predicts every response from the predictors alone. For a
-#'   bootstrapped model, every replicate conditions on \code{Y} and the conditional predictions are aggregated.
-#'   \code{Y} cannot be combined with \code{interval}: intervals are unconditional.
 #' @param ... additional arguments
 #' @return prediction matrix with one row per row of \code{newdata}. With \code{interval}, a matrix with the columns fit, lwr and upr for one response, otherwise a list of three matrices fit, lwr and upr.
 #' The standard deviation or dispersion of the loss is fitted on the training data, so prediction intervals can be too narrow when the network overfits.
@@ -1301,12 +1329,11 @@ predict.citodnn <- function(object,
                             return_embeddings = FALSE,
                             interval = c("none", "confidence", "prediction"),
                             level = 0.95,
-                            Y = NULL,
                             ...) {
 
   interval = match.arg(interval)
   if(interval == "confidence") stop("Confidence intervals need a bootstrapped model, fit it with dnn(bootstrap = ).", call. = FALSE)
-  if(interval != "none" && !is.null(Y)) stop("Prediction intervals are unconditional; they cannot be combined with 'Y'.", call. = FALSE)
+  if(interval != "none") check_unconditional(object, newdata)
   if(interval == "prediction") return(interval_prediction(list(object), newdata, interval, level, 1L, device, batchsize))
 
   checkmate::assert( checkmate::checkNull(newdata),
@@ -1335,6 +1362,7 @@ predict.citodnn <- function(object,
 
   Z = NULL
   kept = NULL
+  given = NULL
 
   if(is.null(newdata)){
     sample_names <- rownames(object$data$X)
@@ -1352,7 +1380,7 @@ predict.citodnn <- function(object,
     # and the dropped rows come back as NA at the end
     kept <- if(is.null(rownames(mm))) seq_len(nrow(newdata)) else match(rownames(mm), rownames(newdata))
     sample_names <- if(had_rownames) rownames(newdata) else NULL
-    if(!is.null(Y)) Y <- as.matrix(Y)[kept, , drop = FALSE]
+    given <- newdata_inputs(object, newdata, kept)
     X <- torch::torch_tensor(mm)
 
     if(!is.null(object$model_properties$embeddings)) {
@@ -1361,11 +1389,8 @@ predict.citodnn <- function(object,
     }
   }
 
-  given <- NULL
-  if(!is.null(Y)) {
-    m <- object$model_properties$masking
-    if(is.null(m) || length(m$resp) == 0) stop("'Y' needs a model whose 'masking' gives the response as input.", call. = FALSE)
-    given <- response_input(Y, m$responses[m$resp], m$responses, X$size(1))
+  if(!is.null(given)) {
+    if(nrow(given) > 0 && all(!is.na(given))) warning("Every response input is given in 'newdata', so these responses are not predicted; set the cells to predict to NA.", call. = FALSE)
     X <- torch::torch_cat(list(X, torch::torch_tensor(given)), 2L)
   }
 
@@ -1425,14 +1450,13 @@ predict.citodnnBootstrap <- function(object,
                                      reduce = c("mean", "median", "none"),
                                      interval = c("none", "confidence", "prediction"),
                                      level = 0.95,
-                                     nsim = NULL,
-                                     Y = NULL, ...) {
+                                     nsim = NULL, ...) {
 
-  # without newdata every replicate would predict its own resampled rows
-  if(is.null(newdata)) newdata = object$data$data
+  # without newdata every replicate would predict its own resampled rows; the response inputs are unknown, as for one model
+  if(is.null(newdata)) newdata = unconditional(object, object$data$data)
   interval = match.arg(interval)
   if(interval != "none") {
-    if(!is.null(Y)) stop("Prediction and confidence intervals are unconditional; they cannot be combined with 'Y'.", call. = FALSE)
+    check_unconditional(object, newdata)
     models = converged_models(object)
     if(is.null(nsim)) nsim = ceiling(1000 / length(models))
     if(interval == "confidence" && length(models) < 20) warning("Confidence interval from ", length(models), " converged replicates; its tail quantiles are unreliable with fewer than 20.", call. = FALSE)
@@ -1449,7 +1473,7 @@ predict.citodnnBootstrap <- function(object,
 
   # a factor per replicate cannot be aggregated, so for type = "class" the replicates are
   # averaged on the response scale and the class is taken from the aggregate
-  predictions = once_identity_invlink(lapply(converged_models(object), function(m) stats::predict(m, newdata = newdata, type = if(type == "class") "response" else type, device = device, batchsize = batchsize, Y = Y)))
+  predictions = once_identity_invlink(lapply(converged_models(object), function(m) stats::predict(m, newdata = newdata, type = if(type == "class") "response" else type, device = device, batchsize = batchsize)))
   predictions = abind::abind(predictions, along = 0L)
 
   if(reduce == "none") return(predictions)

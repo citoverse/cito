@@ -257,14 +257,16 @@ new_iris <- datasets::iris
 new_iris$Petal.Width <- NA
 head(predict(nn.fit, newdata = new_iris))
 
-# The response as masked input (a conditional multi-species model, MLP++)
+# The species as predictors of each other (a conditional multi-species model, MLP++):
+# response columns in X are inputs, hidden at random in training
 data(butterflies)
-nn.fit <- dnn(X = scale(butterflies$env), Y = butterflies$PA, loss = "bernoulli", masking = ~ .,
+env <- scale(butterflies$env)
+nn.fit <- dnn(X = cbind(env, butterflies$PA), Y = butterflies$PA, loss = "bernoulli",
               optimizer = "adam", lr = 0.001, epochs = 20L, verbose = FALSE, plot = FALSE)
-Ycond <- butterflies$PA
-Ycond[, 1:10] <- NA
+given <- data.frame(env, butterflies$PA, check.names = FALSE)
+given[, 1:10 + ncol(env)] <- NA
 # the first ten species given the observed other 45
-head(predict(nn.fit, Y = Ycond, type = "response")[, 1:10])
+head(predict(nn.fit, newdata = given, type = "response")[, 1:10])
 }
 }
 }

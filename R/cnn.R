@@ -31,8 +31,6 @@
 #'   vector of built-in metrics, or a named list of built-in names and functions \code{function(pred, true)}, see the section on metrics in \code{\link{dnn}}
 #' @param metrics_train if TRUE, the metrics are also computed on the training data, from the minibatch outputs of each epoch
 #' @param checkpoints NULL (default) or checkpoints created with \code{\link{config_checkpoints}}: the training is saved to a folder while it runs and can be resumed with \code{\link{load_checkpoint}} and \code{\link{continue_training}}
-#' @param masking \code{NULL} or a one-sided formula naming response columns (\code{.} = all of them) that are
-#'   given to the network as inputs, hidden at random during training, see the section on masking.
 #'
 #' @return An S3 object of class \code{"citocnn"} is returned. It is a list containing everything there is to know about the model and its training process.
 #' The list consists of the following attributes:
@@ -72,21 +70,10 @@
 #'
 #' The architecture of the CNN that will be created and trained by this function is defined by an object of class 'citoarchitecture'. See \code{\link{create_architecture}} for detailed information on how to define and customize your CNN architecture.
 #'
-#' # Masking: the response as input (conditional multi-species predictions)
+#' # Responses as input
 #'
-#' \code{masking = ~ .} gives all response columns to the network as inputs (\code{masking = ~ sp1 + sp2}
-#' only the named ones), as in the conditional multilayer perceptron (MLP++) of \code{\link{dnn}}: in
-#' training they are hidden at random with a rate \eqn{p \sim U(0,1)} drawn per row, and the loss scores
-#' them only where hidden. The responses enter after the convolutional layers (after the pretrained model
-#' of \code{\link{transfer}}), next to the image features, as values and unknown indicators, and the
-#' linear layers of the architecture combine both; \code{print()} shows the architecture without these
-#' extra inputs. \code{predict(fit, newdata, Y = Ycond)} conditions on the observed responses (\code{NA} =
-#' unknown) and returns the given ones as \code{NA}; without \code{Y} every response is predicted from
-#' the image alone. \code{NA} in a response column given as input is unknown and never scored. The images
-#' themselves are not masked. Not available with \code{custom} networks or with batch normalization in
-#' the linear layers; the loss must be elementwise and \code{weights} are not supported. The section on
-#' input masking in \code{\link{dnn}} describes the training scheme, the validation loss and the restrictions
-#' in detail.
+#' The conditional multi-species model with the responses as input (MLP++, see \code{\link{dnn}}) takes
+#' images through \code{\link{mmn}}: \code{mmn(Y ~ cnn(X = images, ...) + dnn(~ ., data = Y), ...)}.
 #'
 #' # Data Augmentation
 #' Data augmentation is a technique used to improve the generalization of convolutional neural networks (CNNs) by increasing the diversity of the training data through random transformations. This function supports data augmentation through the \code{data_augmentation} argument, which accepts a list containing either user-defined functions or the names of cito's built-in data augmentation functions.
@@ -143,7 +130,6 @@ cnn <- function(X,
                 device = c("cpu", "cuda", "mps"),
                 plot = TRUE,
                 verbose = TRUE,
-                masking = NULL,
                 metrics = NULL,
                 metrics_train = FALSE,
                 checkpoints = NULL) {
@@ -176,7 +162,6 @@ cnn <- function(X,
   checkmate::qassert(verbose, "B1")
   checkmate::qassert(metrics_train, "B1")
   checkmate::assert_class(checkpoints, "cito_checkpoints", null.ok = TRUE)
-  checkmate::assert(checkmate::checkNull(masking), checkmate::checkFormula(masking))
 
   # Only return the model properties if no Y specified (Used in mmn())
   if(is.null(Y)) {
@@ -222,13 +207,7 @@ cnn <- function(X,
 
   if(is.character(loss)) loss <- match.arg(loss)
   metrics = check_metrics(metrics, loss)
-  masking <- cnn_masking(masking, Y)
-  if(!is.null(masking)) {
-    if(!is.null(custom)) stop("'masking' is not available with a custom network.", call. = FALSE)
-    loss_obj <- response_input_loss(loss, Y, custom_parameters, baseloss, weights)
-  } else {
-    loss_obj <- response_loss(loss, Y, custom_parameters, baseloss, weights)
-  }
+  loss_obj <- response_loss(loss, Y, custom_parameters, baseloss, weights)
   assert_weights_supported(loss, weights)
   baseloss <- loss_obj$baseloss
 
@@ -246,7 +225,6 @@ cnn <- function(X,
     X <- torch::torch_tensor(X, dtype = torch::torch_float32())
   }
 
-  Y_raw <- Y
   Y <- format_Y_na(loss_obj, Y)
   if(from_folder && dim(Y)[1] != length(X)) stop(paste0("Y (", dim(Y)[1], ") has to have an equal number of samples as X (", length(X), ")."), call. = FALSE)
   # a batchsize of 0 gives a dataloader of length Inf that yields empty batches forever
@@ -266,15 +244,8 @@ cnn <- function(X,
     }
   }
 
-  resp_hidden <- NULL
-  if(!is.null(masking)) {
-    vm <- response_validation_mask(Y_raw, valid, masking)
-    valid <- vm$valid
-    resp_hidden <- vm$mask
-  }
-
   weights_torch <- if(is.null(weights)) NULL else torch::torch_tensor(weights)
-  dls <- build_loaders(c(list(X), response_input_tensor(Y_raw, masking, resp_hidden)), Y, weights = weights_torch, valid = valid,
+  dls <- build_loaders(list(X), Y, weights = weights_torch, valid = valid,
                        batch_size = batchsize, shuffle = shuffle,
                        from_folder = from_folder, data_augmentation = data_augmentation,
                        num_workers = num_workers, num_threads = num_threads)
@@ -288,8 +259,7 @@ cnn <- function(X,
   model_properties <- list(input = input_shape,
                            output = loss_obj$y_dim,
                            architecture = architecture,
-                           custom = custom,
-                           masking = masking)
+                           custom = custom)
   class(model_properties) <- "citocnn_properties"
 
   net <- build_cnn(model_properties)
@@ -328,8 +298,6 @@ cnn <- function(X,
   if(length(validation) > 1 || validation != 0) out$data <- append(out$data, list(validation = valid))
   out$model_properties <- model_properties
   out$training_properties <- training_properties
-  out$data$resp_hidden <- resp_hidden
-  if(!is.null(masking)) set_response_eval_scale(out)
 
   out <- train_model(model = out, epochs = epochs, device = device, train_dl = train_dl, valid_dl = valid_dl)
 
@@ -351,11 +319,6 @@ cnn <- function(X,
 #' @param device Device to be used for making predictions. Options are "cpu", "cuda", and "mps". If \code{NULL}, the function uses the same device that was used when training the model. Default is \code{NULL}.
 #' @param batchsize An integer specifying the number of samples to be processed at the same time. If \code{NULL}, the function uses the same batchsize that was used when training the model. Default is \code{NULL}.
 #' @param return_embeddings Return embeddings instead of predictions
-#' @param Y Only for a model whose \code{masking} gives the response as input: a matrix of the observed
-#'   responses to condition on, one row per sample of \code{newdata}, with \code{NA} where a response is
-#'   unknown. Columns are matched by name (or, without names, are the responses given as input in their
-#'   order). Responses given here are not predicted (\code{NA} in the output). Without \code{Y} all
-#'   responses are unknown and the prediction is unconditional. See the section on masking in \code{\link{cnn}}.
 #' @param map Logical. \code{TRUE} predicts a map: one window per cell of a regular grid over the whole
 #'   raster of \code{newdata}, which must come from \code{\link{raster_patches}} (\code{NULL} uses the
 #'   training windows). Only the raster, window size and preprocessing of \code{newdata} are used, not its
@@ -387,7 +350,6 @@ cnn <- function(X,
 #' should not be used.
 #' The predictions are held in memory: a raster of \code{width x height} pixels gives
 #' \code{(width / step) x (height / step)} rows, so choose \code{step} for large rasters accordingly.
-#' With \code{masking}, the responses given as input are unknown everywhere (\code{Y} cannot be given).
 #'
 #' @example /inst/examples/predict.citocnn-example.R
 #' @export
@@ -397,7 +359,6 @@ predict.citocnn <- function(object,
                             device = NULL,
                             batchsize = NULL,
                             return_embeddings = FALSE,
-                            Y = NULL,
                             map = FALSE,
                             step = 1L,
                             ...) {
@@ -409,7 +370,6 @@ predict.citocnn <- function(object,
   object <- check_model(object)
 
   if(map) {
-    if(!is.null(Y)) stop("'Y' cannot be given with map = TRUE.", call. = FALSE)
     grid <- raster_grid(if(is.null(newdata)) object$data$X else newdata, step)
     newdata <- grid
   }
@@ -455,16 +415,7 @@ predict.citocnn <- function(object,
     stop(paste0("Wrong dimension of newdata: [", paste(dim(newdata), collapse = ", "), "]   Correct input dimension: [", paste(c("N", object$model_properties$input), collapse = ", "), "]"))
   }
 
-  m <- object$model_properties$masking
-  if(!is.null(Y) && is.null(m)) stop("'Y' needs a model whose 'masking' gives the response as input.", call. = FALSE)
   inputs <- list(newdata)
-  given <- NULL
-  if(!is.null(m)) {
-    n <- input_rows(newdata)
-    columns <- m$responses[m$resp]
-    given <- if(is.null(Y)) matrix(NaN, n, length(columns)) else response_input(Y, columns, m$responses, n)
-    inputs <- c(inputs, list(torch::torch_tensor(given, dtype = torch::torch_float32())))
-  }
 
   nt <- if(is.null(object$training_properties$num_threads)) 4L else object$training_properties$num_threads
   dl <- do.call(get_data_loader, c(inputs, list(batch_size = batchsize, shuffle = FALSE, from_folder = from_folder,
@@ -475,7 +426,7 @@ predict.citocnn <- function(object,
   # no autograd graph: it would hold the activations of every batch until the next one
   torch::with_no_grad(coro::loop(for(b in dl) {
     b <- lapply(b, function(x) x$to(device = device, non_blocking = TRUE))
-    out <- if(is.null(m)) object$net(b[[1]], return_embeddings = return_embeddings) else object$net(b[[1]], b[[2]], return_embeddings = return_embeddings)
+    out <- object$net(b[[1]], return_embeddings = return_embeddings)
     pred[[length(pred) + 1]] <- torch::as_array(link(out)$to(device="cpu"))
   }))
   pred <- do.call(rbind, pred)
@@ -486,8 +437,6 @@ predict.citocnn <- function(object,
     if(!is.null(object$loss$responses)) {
       colnames(pred) <- object$loss$responses
     }
-    # a response given in Y is not predicted
-    if(!is.null(given)) pred[, m$resp][!is.na(given)] <- NA
     if(type == "class") pred <- class_prediction(object$loss, pred)
   }
 
@@ -509,7 +458,6 @@ print.citocnn <- function(x, ...){
   print(x$call)
   if(!is.null(x$model_properties$custom)) print(x$net)
   else print(x$model_properties$architecture, x$model_properties$input, x$model_properties$output)
-  print_masking(x$model_properties$masking)
   print_metrics(x$metrics, used_epoch(x))
   return(invisible(x))
 }
